@@ -130,6 +130,12 @@ const log = (o) => {
 // would replay the 24h window into a half-built state and count outflows twice.
 async function fatal(e) {
   log({ level: "error", msg: `guardian stopped: ${e?.message ?? e}; its supervisor must restart it` });
+  try {
+    // The price watch's timer (it may not exist yet if the start failed early).
+    priceSampler?.stop();
+  } catch {
+    // not created yet: nothing to stop
+  }
   await sendAlert.flush();
   process.exit(1);
 }
@@ -1003,8 +1009,9 @@ async function judgeRecipients() {
   }
 }
 
-// Price watch (config.priceWatch): samples run in the background, never
-// awaited by the loop; each pass judges the last finished one.
+// Price watch (config.priceWatch): samples run in the background on their
+// own timer, never awaited by the loop; each pass judges the newest finished
+// one. The timer is unref'd, so it never holds a guardian that must exit.
 const priceSampler = cfg.priceWatch?.length
   ? new PriceSampler(cfg.priceWatch, {
     // Each account read as the program that must own it owns it (finding
@@ -1612,7 +1619,11 @@ function pingLiveness() {
 async function main() {
   log({ msg: "guardian started", guardian: guardian.address, protocol: b58encode(vc.protocol), policy });
   for (const w of configWarnings) log({ level: "warn", msg: w });
-  if (priceSampler) log({ msg: `price watch: ${cfg.priceWatch.length} account(s) against their Pyth price feed accounts, every ${cfg.priceWatchEveryS ?? PRICE_WATCH_EVERY_S}s; it sees only prices on chain when it samples` });
+  if (priceSampler) {
+    log({ msg: `price watch: ${cfg.priceWatch.length} account(s) against their Pyth price feed accounts, every ${cfg.priceWatchEveryS ?? PRICE_WATCH_EVERY_S}s; it sees only prices on chain when it samples` });
+    // On its own timer, at its own pace: the loop only takes and judges.
+    priceSampler.start();
+  }
   if (stateProblem) log({ level: "error", msg: stateProblem });
   await must(checkCluster);
   // Fatal, like the cluster check: with no start slot, a restart would replay

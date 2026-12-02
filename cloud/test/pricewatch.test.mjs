@@ -546,6 +546,91 @@ test("a sample starts only every everyMs, and a hanging watched account is bound
   await sampler.inflight;
 });
 
+/** Real timers, counted: how many are set and not yet fired or cleared, and whether each was unref'd. */
+function countedTimers() {
+  const live = new Set();
+  const all = [];
+  return {
+    live,
+    all,
+    setTimeout(fn, ms) {
+      const t = setTimeout(() => {
+        live.delete(t);
+        fn();
+      }, ms);
+      live.add(t);
+      all.push(t);
+      return t;
+    },
+    clearTimeout(t) {
+      live.delete(t);
+      clearTimeout(t);
+    },
+  };
+}
+
+test("started, the sampler keeps its own cadence while the loop is slow: a late take() finds a recent sample", async () => {
+  // A loop that does not pass for ten intervals (a freeze, cancels, a slow
+  // endpoint): samples go on every everyMs, and the one taken is recent.
+  // Driven by take() alone, this was one sample, ten intervals old.
+  let reads = 0;
+  const sampler = new PriceSampler([WATCH], { readAccount: async (a) => { reads += 1; return a === SOL_USD_ACCOUNT ? pyth() : owned(market()); }, everyMs: 30, timeoutMs: 20 });
+  sampler.start();
+  await new Promise((r) => setTimeout(r, 320));
+  const got = sampler.take();
+  await sampler.stop();
+  assert.ok(sampler.samples >= 6, `${sampler.samples} samples in 10 intervals with no take()`);
+  assert.equal(reads, sampler.samples * 2, "every account of every sample read");
+  assert.ok(got && Date.now() - got.finishedMs < 120, `the sample taken finished ${Date.now() - got?.finishedMs} ms ago`);
+  assert.equal(sampler.take(), null, "taken once");
+});
+
+test("started, two samples never run at once: a slow sample delays the next, it does not overlap it", async () => {
+  let running = 0;
+  let most = 0;
+  const readAccount = async (a) => {
+    running += 1;
+    most = Math.max(most, running);
+    await new Promise((r) => setTimeout(r, 40));
+    running -= 1;
+    return a === SOL_USD_ACCOUNT ? pyth() : owned(market());
+  };
+  // Two accounts a sample, read together: two reads at once is one sample.
+  const timers = countedTimers();
+  const sampler = new PriceSampler([WATCH], { readAccount, everyMs: 10, timeoutMs: 200, timers });
+  sampler.start();
+  for (let i = 0; i < 20; i++) {
+    sampler.take(); // a loop passing as fast as it can changes nothing
+    await new Promise((r) => setTimeout(r, 7));
+  }
+  await sampler.stop();
+  assert.equal(most, 2, "the two reads of one sample, never those of a second");
+  assert.ok(sampler.samples >= 2 && sampler.samples <= 5, `${sampler.samples} samples of 40 ms in 140 ms`);
+  assert.ok(timers.all.length <= sampler.samples + 1, `${timers.all.length} timers for ${sampler.samples} samples: the next is armed once the running one is over, not polled for`);
+});
+
+test("stopping the sampler leaves no timer, and its timer never holds the process", async () => {
+  const timers = countedTimers();
+  const sampler = new PriceSampler([WATCH], { readAccount: async (a) => (a === SOL_USD_ACCOUNT ? pyth() : owned(market())), everyMs: 60_000, timeoutMs: 20, timers });
+  sampler.start();
+  try {
+    await sampler.inflight;
+    await new Promise((r) => setImmediate(r));
+    assert.equal(timers.live.size, 1, "armed for the next sample");
+    assert.ok(timers.all.every((t) => !t.hasRef()), "unref'd: it never keeps the process alive on its own");
+    assert.equal(sampler.start(), sampler, "a second start arms nothing more");
+    assert.equal(timers.live.size, 1);
+  } finally {
+    await sampler.stop();
+    for (const t of timers.live) clearTimeout(t); // a failed assertion must not leave the file hanging
+  }
+  assert.equal(sampler.timer, null);
+  assert.equal(timers.live.size, 0, "no timer left behind");
+  const n = sampler.samples;
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(sampler.samples, n, "and no sample after it");
+});
+
 test("bounded() resolves to the value, the error, or the timeout, and never throws", async () => {
   assert.deepEqual(await bounded(() => 5, 50, "x"), { value: 5 });
   assert.deepEqual(await bounded(() => { throw new Error("no"); }, 50, "x"), { error: "x: no" });
