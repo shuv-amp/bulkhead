@@ -66,6 +66,18 @@
 // `freshRecipientWeight` above 1 counts more toward the freeze rules. The
 // age is looked up in the background; it only ever adds caution.
 //
+// Price watch (`priceWatch`, `priceWatchEveryS`, `priceWatchTimeoutMs`):
+// each listed account's price (a venue's on-chain oracle price) is read
+// where the config says and compared with a Pyth price feed account, both
+// through this RPC and its owner checks. Outside `maxDeviation` of the Pyth
+// price plus its confidence, on `confirmations` samples in a row, both
+// fresher than `maxAgeS`, it freezes through the usual freeze, incident hold
+// included. It sees only prices on chain when a sample is taken: a false
+// price posted and reverted inside one transaction is left to the limiter
+// and the outflow rules. Reads run in the background, bounded
+// (pricewatch.mjs); what cannot be read or judged alerts that the watch is
+// blind and changes nothing else.
+//
 // Keeper: once due, it executes exactly what is approved below (anyone may
 // execute after the delay; this makes sure someone does), except a release of
 // Floor's upgrade authority.
@@ -89,7 +101,8 @@ import { basename, dirname } from "node:path";
 import { Rpc, FailoverRpc, hostOf, b58encode, decodeTicket, key, decodeProtocol, decodeFloor, decodeVault, ownerProblem, TOKEN_PROGRAM_IDS } from "../lib/solana.mjs";
 import { Keypair, sendWithFallback, sendEscalating, priorityPrice } from "../lib/signer.mjs";
 import { VaultClient, FloorClient } from "../lib/bulkhead.mjs";
-import { assess, watchedEvents, checkFloors, guardianSetCheck, newState, observeProtocolFreeze, pendingCancels, rememberTicket, retirePendingFreeze, decisionTime, judgeReplayedWindow, queueFailedVeto, openIncident, observeFreezeEnd, incidentHold, guardianStanding, afterHeartbeat, heartbeatEveryAfterAccount, HEARTBEAT_ALERT_AFTER, pendingChangeVeto, pendingExitVeto, pendingUpgradeVeto, dueApprovedChange, dueApprovedFloor, vetoRetryDisposition, readChangeVeto, readPendingChange, checkPolicy, checkConfig, GENESIS, checkProposedChange, spendExecution, observeExecutions, unpinnedChangeApprovals, parseApproval, changeApproval, floorApproval, afterCancelFailure, CANCEL_RETRY_MS, DEFAULT_POLICY, DAY_S, outflowAlerts, OUTFLOW_KEEP_S, ticketAlreadyGone, freezeAlreadyCovers, replayedBreachTime, ticketScanDue, freezeRefusal, freshRecipientCheck, recipientFreshness, recipientFirstSeen, freshCandidate, freshLookups, readyPayouts, needsLookup, FRESH_LOOKUP_LIMIT, FRESH_CACHE_MAX } from "./policy.mjs";
+import { assess, watchedEvents, checkFloors, guardianSetCheck, newState, observeProtocolFreeze, pendingCancels, rememberTicket, retirePendingFreeze, decisionTime, judgeReplayedWindow, queueFailedVeto, openIncident, observeFreezeEnd, incidentHold, guardianStanding, afterHeartbeat, heartbeatEveryAfterAccount, HEARTBEAT_ALERT_AFTER, pendingChangeVeto, pendingExitVeto, pendingUpgradeVeto, dueApprovedChange, dueApprovedFloor, vetoRetryDisposition, readChangeVeto, readPendingChange, checkPolicy, checkConfig, GENESIS, checkProposedChange, spendExecution, observeExecutions, unpinnedChangeApprovals, parseApproval, changeApproval, floorApproval, afterCancelFailure, CANCEL_RETRY_MS, DEFAULT_POLICY, DAY_S, outflowAlerts, OUTFLOW_KEEP_S, ticketAlreadyGone, freezeAlreadyCovers, replayedBreachTime, ticketScanDue, freezeRefusal, freshRecipientCheck, recipientFreshness, recipientFirstSeen, freshCandidate, freshLookups, readyPayouts, needsLookup, FRESH_LOOKUP_LIMIT, FRESH_CACHE_MAX, priceWatchCheck } from "./policy.mjs";
+import { PriceSampler, PRICE_WATCH_EVERY_S, PRICE_WATCH_TIMEOUT_MS } from "./pricewatch.mjs";
 import { ingestBudgeted, ingestLagS, signatureWalk, signatureWalkSinceSlot, followConfigs, startSlot, cursorGone, PAGE_LOG_INTERVAL, requireTransaction, transactionOrSkip } from "./follow.mjs";
 import { executeChangeIx as executeChangeIxFor } from "./keeper.mjs";
 import { alerter, stallWatch, scanAll, actionLine, jsonText, errorCause } from "./alert.mjs";
@@ -990,6 +1003,31 @@ async function judgeRecipients() {
   }
 }
 
+// Price watch (config.priceWatch): samples run in the background, never
+// awaited by the loop; each pass judges the last finished one.
+const priceSampler = cfg.priceWatch?.length
+  ? new PriceSampler(cfg.priceWatch, {
+    // Each account read as the program that must own it owns it (finding
+    // 146): the watch's `owner`, or the Pyth receiver for a reference.
+    // Another owner is a bad answer, reported, and the next endpoint is asked.
+    readAccount: (address, owner) => rpc.account(address, "confirmed", { owner }),
+    everyMs: (cfg.priceWatchEveryS ?? PRICE_WATCH_EVERY_S) * 1000,
+    timeoutMs: cfg.priceWatchTimeoutMs ?? PRICE_WATCH_TIMEOUT_MS,
+  })
+  : null;
+
+/** The last finished price sample, judged (`priceWatchCheck`): its lines
+ * logged, and its freeze, if any, sent as every other freeze is. */
+async function judgePrices() {
+  const sample = priceSampler.take();
+  if (!sample) return;
+  const now = wallNow();
+  const { actions, lines } = priceWatchCheck(state, cfg.priceWatch, sample, now, policy);
+  for (const line of lines) log(line);
+  saveIncident();
+  if (actions.length) await applyActions(actions, { reason: actions[0].reason }, now);
+}
+
 const spentLine = (what, approval) => ({ msg: `approval spent: ${what} executed; a new proposal of the same content will be vetoed`, approval });
 
 /** Spend the approval an execution ran on, once per execution
@@ -1574,6 +1612,7 @@ function pingLiveness() {
 async function main() {
   log({ msg: "guardian started", guardian: guardian.address, protocol: b58encode(vc.protocol), policy });
   for (const w of configWarnings) log({ level: "warn", msg: w });
+  if (priceSampler) log({ msg: `price watch: ${cfg.priceWatch.length} account(s) against their Pyth price feed accounts, every ${cfg.priceWatchEveryS ?? PRICE_WATCH_EVERY_S}s; it sees only prices on chain when it samples` });
   if (stateProblem) log({ level: "error", msg: stateProblem });
   await must(checkCluster);
   // Fatal, like the cluster check: with no start slot, a restart would replay
@@ -1657,6 +1696,9 @@ async function main() {
         await sweepCancels(event, eventTime);
       }
     });
+    // Prices: right after the chain sync, which says whether the protocol is
+    // frozen; the reads behind it are never awaited here.
+    if (priceSampler) await step("price watch", judgePrices);
     await step("ingest", async () => {
       if (!backlog.length) {
         try {

@@ -5,7 +5,8 @@
 // veto proposals, and (under Floor) abort. It can never move funds or choose a
 // recipient; the programs enforce that, not this file.
 
-import { b58encode, Reader, decodeChange, parseLogs, GUARDIAN_MARGIN, MAX_GUARDIANS, guardianMarginProblem, GENESIS } from "../lib/solana.mjs";
+import { b58encode, Reader, decodeChange, parseLogs, GUARDIAN_MARGIN, MAX_GUARDIANS, guardianMarginProblem, GENESIS, ownerProblem } from "../lib/solana.mjs";
+import { readPriceUpdate, PYTH_RECEIVERS } from "../lib/pyth.mjs";
 import { ALERT_FORMATS } from "./alert.mjs";
 
 const hex = (bytes) => Array.from(bytes ?? [], (x) => x.toString(16).padStart(2, "0")).join("");
@@ -381,7 +382,7 @@ export const DEFAULT_POLICY = {
 };
 
 /** The settings a guardian config may have (cloud/guardian/main.mjs). */
-const CONFIG_KEYS = new Set(["rpc", "rpcs", "vaultProgram", "protocolProgram", "mints", "guardianKey", "pollMs", "policy", "floorProgram", "floorProtected", "alert", "stateFile", "stallAlertS", "lagAlertS", "ingestBudgetMs", "ingestConcurrency", "freshnessCheckS", "startupMaxSignatures", "cluster", "minBalanceSol", "liveness"]);
+const CONFIG_KEYS = new Set(["rpc", "rpcs", "vaultProgram", "protocolProgram", "mints", "guardianKey", "pollMs", "policy", "floorProgram", "floorProtected", "alert", "stateFile", "stallAlertS", "lagAlertS", "ingestBudgetMs", "ingestConcurrency", "freshnessCheckS", "startupMaxSignatures", "cluster", "minBalanceSol", "liveness", "priceWatch", "priceWatchEveryS", "priceWatchTimeoutMs"]);
 /** Genesis hashes of the clusters a config may name (`cluster`): lib/solana.mjs. */
 export { GENESIS };
 const CLUSTERS = new Set([...Object.keys(GENESIS), "localnet"]);
@@ -403,7 +404,7 @@ export function checkConfig(cfg) {
   for (const k of ["vaultProgram", "protocolProgram"]) if (!BASE58_KEY.test(cfg[k] ?? "")) throw new Error(`config.${k} must be a base58 address`);
   if (!Array.isArray(cfg.mints) || !cfg.mints.every((m) => BASE58_KEY.test(m))) throw new Error("config.mints must be a list of base58 mint addresses");
   if (typeof cfg.guardianKey !== "string") throw new Error("config.guardianKey must be the path of the guardian's keypair file");
-  for (const [k, lo, hi, whole = true] of [["pollMs", 100, 10_000], ["stallAlertS", 10, 86_400], ["lagAlertS", 5, 86_400], ["ingestBudgetMs", 200, 60_000], ["ingestConcurrency", 1, 64], ["freshnessCheckS", 10, 3_600], ["startupMaxSignatures", 1_000, 10_000_000], ["minBalanceSol", 0, 1_000, false], ["liveness.everyS", 10, 86_400]]) {
+  for (const [k, lo, hi, whole = true] of [["pollMs", 100, 10_000], ["stallAlertS", 10, 86_400], ["lagAlertS", 5, 86_400], ["ingestBudgetMs", 200, 60_000], ["ingestConcurrency", 1, 64], ["freshnessCheckS", 10, 3_600], ["startupMaxSignatures", 1_000, 10_000_000], ["minBalanceSol", 0, 1_000, false], ["liveness.everyS", 10, 86_400], ["priceWatchEveryS", 1, 3_600], ["priceWatchTimeoutMs", 200, 30_000]]) {
     const v = k.split(".").reduce((o, p) => o?.[p], cfg);
     if (v !== undefined && (typeof v !== "number" || !(v >= lo && v <= hi) || (whole && !Number.isInteger(v)))) throw new Error(`config.${k}: ${typeof v === "number" ? v : JSON.stringify(v)} is not a ${whole ? "whole number" : "number"} from ${lo} to ${hi}`);
   }
@@ -420,6 +421,7 @@ export function checkConfig(cfg) {
   if (cfg.alert !== undefined && !url(cfg.alert?.url)) throw new Error("config.alert.url must be an http(s) URL");
   if (cfg.liveness !== undefined && !url(cfg.liveness?.url)) throw new Error("config.liveness must be an object with an http(s) url (and, optionally, everyS)");
   if (cfg.alert?.format !== undefined && !ALERT_FORMATS.includes(cfg.alert.format)) throw new Error(`config.alert.format: ${JSON.stringify(cfg.alert.format)} is not one of ${ALERT_FORMATS.join(", ")}`);
+  checkPriceWatch(cfg.priceWatch);
   if (cfg.cluster !== undefined && !CLUSTERS.has(cfg.cluster)) throw new Error(`config.cluster must be one of ${[...CLUSTERS].join(", ")}`);
   if (cfg.cluster === "mainnet-beta") {
     if (!cfg.rpcs?.length) throw new Error("a mainnet guardian needs at least one backup endpoint (config.rpcs) from another provider (docs/07 §6)");
@@ -538,7 +540,7 @@ export function guardianSetCheck(shapes, which, { guardians, threshold }, mainne
 }
 
 export function newState() {
-  return { outflows: [], frozenUntil: 0, cancelled: new Set(), vetoed: new Set(), tickets: new Set(), pendingTickets: new Map(), freezing: false, incidentSince: null, consumed: new Map(), executedSeen: new Set(), changeBaseline: false, drip: new Map() };
+  return { outflows: [], frozenUntil: 0, cancelled: new Set(), vetoed: new Set(), tickets: new Set(), pendingTickets: new Map(), freezing: false, incidentSince: null, consumed: new Map(), executedSeen: new Set(), changeBaseline: false, drip: new Map(), unfrozenAt: null, priceWatch: new Map() };
 }
 
 /** Keep ticket cancellation state outside the rolling outflow windows. */
@@ -1417,7 +1419,16 @@ export function openIncident(state, now) {
  * holds across a restart that missed the unfreeze.
  */
 export function observeFreezeEnd(state, prevUntil, until) {
-  if (until < prevUntil) state.incidentSince = null;
+  if (until < prevUntil) {
+    state.incidentSince = null;
+    quorumUnfroze(state, until);
+  }
+}
+
+/** A guardian quorum unfroze at `at`: what it had weighed by then (a price
+ * the price watch froze on) does not freeze again (`priceWatchCheck`). */
+function quorumUnfroze(state, at) {
+  if (state.unfrozenAt == null || at > state.unfrozenAt) state.unfrozenAt = at;
 }
 
 /**
@@ -1498,6 +1509,7 @@ export function assess(state, e, ctx, policy = DEFAULT_POLICY, act = true) {
       // of an older unfreeze) is not.
       state.outflows = state.outflows.filter((o) => o.t > ctx.now);
       if (state.incidentSince != null && state.incidentSince <= ctx.now) state.incidentSince = null;
+      quorumUnfroze(state, ctx.now);
       break;
     case "ticket_closed":
       state.pendingTickets.delete(e.ticketId);
@@ -1554,4 +1566,328 @@ export function assess(state, e, ctx, policy = DEFAULT_POLICY, act = true) {
       break;
   }
   return actions;
+}
+
+// --- price watch (config.priceWatch) ----------------------------------------
+// A stolen oracle key can show one step before any outflow: the venue's own
+// on-chain price leaves the market's. Each watched account's price is read
+// where the config says and compared with a Pyth price feed account
+// (`PriceUpdateV2`, cloud/lib/pyth.mjs), both read through the guardian's
+// own RPC and owner checks. A perpetual market's price outside the band
+// `maxDeviation × reference + conf` on `confirmations` samples in a row
+// freezes the protocol through the usual freeze path, incident hold included.
+//
+// What it cannot see. It sees a false price only if that price is on chain
+// when a sample is taken (every `priceWatchEveryS`). A thief who posts a
+// false price, uses it and puts the old one back inside one transaction is
+// not seen by this rule at all: that theft is bounded by the Vault's limiter
+// and caught by the outflow rules, after at most the burst. This rule is one
+// more signal before an outflow, not a guarantee of one.
+//
+// What it cannot judge never freezes and changes no other rule: a reference
+// that is missing, unreadable, not Full, of another feed, stale or not
+// positive, or a watched account it cannot read or that is not what the
+// config describes, alerts that the watch is blind. A venue price older than
+// `maxAgeS` is not judged.
+
+/** The settings of one price watch. */
+const WATCH_KEYS = ["name", "account", "owner", "length", "expect", "price", "timestamp", "reference", "maxDeviation", "maxAgeS", "confirmations"];
+/** Integer types a price, and a timestamp (unix seconds), may be read as. */
+const PRICE_TYPES = { u64: 8, i64: 8, u32: 4, i32: 4 };
+const TIME_TYPES = { i64: 8, u64: 8, u32: 4 };
+const PYTH_FEED_ID = /^(0x)?[0-9a-fA-F]{64}$/;
+const HEX_BYTES = /^([0-9a-fA-F]{2})+$/;
+/** How often a watch that stays blind says so again: alertFor's own window. */
+export const PRICE_BLIND_REPEAT_S = 600;
+/** Judged samples in a row that must each deviate before a freeze, unless a watch says otherwise. */
+export const PRICE_CONFIRMATIONS = 2;
+/** The largest decimal exponent either price may have: past it a price is no price. */
+const MAX_EXPONENT = 30;
+
+const plainObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+/** The name a watch is logged and alerted by: its own, or its account. */
+export const watchName = (w) => w.name ?? w.account;
+
+/**
+ * `config.priceWatch`, checked as every other setting is: an unknown name,
+ * a wrong type or an out-of-range number stops the start, named. `length`,
+ * when given, must hold every field read. (Its interval and time bound,
+ * `priceWatchEveryS` and `priceWatchTimeoutMs`, are checked with the other
+ * numbers in `checkConfig`.)
+ */
+export function checkPriceWatch(list) {
+  const whole = (v, lo, hi, at) => {
+    if (v !== undefined && (typeof v !== "number" || !Number.isInteger(v) || v < lo || v > hi)) throw new Error(`${at}: ${JSON.stringify(v)} is not a whole number from ${lo} to ${hi}`);
+  };
+  const keysOf = (o, allowed, at) => {
+    for (const k of Object.keys(o)) if (!allowed.includes(k)) throw new Error(`${at}.${k} is not a setting of ${at} (${allowed.join(", ")})`);
+  };
+  if (list === undefined) return;
+  if (!Array.isArray(list)) throw new Error("config.priceWatch must be a list of watched accounts");
+  const names = new Set();
+  list.forEach((w, i) => {
+    const at = `config.priceWatch[${i}]`;
+    if (!plainObject(w)) throw new Error(`${at} must be an object (${WATCH_KEYS.join(", ")})`);
+    keysOf(w, WATCH_KEYS, at);
+    if (w.name !== undefined && !(typeof w.name === "string" && /^[\w .:/-]{1,40}$/.test(w.name))) throw new Error(`${at}.name: ${JSON.stringify(w.name)} is not a name of 1 to 40 letters, digits, spaces or . : / - _`);
+    for (const k of ["account", "owner"]) if (!(typeof w[k] === "string" && BASE58_KEY.test(w[k]))) throw new Error(`${at}.${k} must be a base58 address`);
+    const name = watchName(w);
+    if (names.has(name)) throw new Error(`${at}: a second watch named ${name}`);
+    names.add(name);
+    whole(w.length, 1, 10_485_760, `${at}.length`);
+    const fields = [];
+    if (w.expect !== undefined) {
+      if (!Array.isArray(w.expect)) throw new Error(`${at}.expect must be a list of { offset, hex }`);
+      w.expect.forEach((x, j) => {
+        const where = `${at}.expect[${j}]`;
+        if (!plainObject(x)) throw new Error(`${where} must be { offset, hex }`);
+        keysOf(x, ["offset", "hex"], where);
+        if (x.offset === undefined) throw new Error(`${where}.offset is required`);
+        whole(x.offset, 0, 10_485_760, `${where}.offset`);
+        if (!(typeof x.hex === "string" && HEX_BYTES.test(x.hex))) throw new Error(`${where}.hex: ${JSON.stringify(x.hex)} is not whole bytes of hex`);
+        fields.push([where, x.offset, x.hex.length / 2]);
+      });
+    }
+    for (const [k, types, extra] of [["price", PRICE_TYPES, ["exponent"]], ["timestamp", TIME_TYPES, []]]) {
+      const f = w[k];
+      const where = `${at}.${k}`;
+      if (!plainObject(f)) throw new Error(`${where} must be { offset, type${extra.map((e) => `, ${e}`).join("")} }`);
+      keysOf(f, ["offset", "type", ...extra], where);
+      for (const req of ["offset", "type", ...extra]) if (f[req] === undefined) throw new Error(`${where}.${req} is required`);
+      whole(f.offset, 0, 10_485_760, `${where}.offset`);
+      if (!Object.hasOwn(types, f.type)) throw new Error(`${where}.type: ${JSON.stringify(f.type)} is not one of ${Object.keys(types).join(", ")}`);
+      fields.push([where, f.offset, types[f.type]]);
+    }
+    whole(w.price.exponent, -MAX_EXPONENT, MAX_EXPONENT, `${at}.price.exponent`);
+    if (w.length !== undefined) for (const [where, offset, size] of fields) if (offset + size > w.length) throw new Error(`${where} reads past ${at}.length (${w.length} bytes)`);
+    const ref = w.reference;
+    if (!plainObject(ref)) throw new Error(`${at}.reference must be { account, feedId }: a Pyth price feed account and its feed id`);
+    keysOf(ref, ["account", "feedId"], `${at}.reference`);
+    if (!(typeof ref.account === "string" && BASE58_KEY.test(ref.account))) throw new Error(`${at}.reference.account must be the base58 address of a Pyth price feed account`);
+    if (ref.account === w.account) throw new Error(`${at}.reference.account is the watched account itself: a price is no reference for itself`);
+    if (!(typeof ref.feedId === "string" && PYTH_FEED_ID.test(ref.feedId))) throw new Error(`${at}.reference.feedId must be a Pyth price feed id: 64 hex digits, with or without 0x`);
+    if (typeof w.maxDeviation !== "number" || !(w.maxDeviation > 0 && w.maxDeviation <= 1)) throw new Error(`${at}.maxDeviation: ${JSON.stringify(w.maxDeviation)} is not a fraction in (0, 1] (0.05 is 5%; not a percent)`);
+    if (w.maxAgeS === undefined) throw new Error(`${at}.maxAgeS is required`);
+    whole(w.maxAgeS, 1, 86_400, `${at}.maxAgeS`);
+    whole(w.confirmations, 1, 10, `${at}.confirmations`);
+  });
+}
+
+/**
+ * `x` as an exact fraction `{ num, den }`, from its shortest decimal form:
+ * 0.05 is 5/100, never the binary double just above it. The bound is then
+ * compared in integers, so a price exactly at it is within it.
+ */
+export function fractionOf(x) {
+  const m = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(String(x));
+  if (!m) throw new Error(`${x} is not a non-negative decimal`);
+  const frac = m[2] ?? "";
+  let num = BigInt(m[1] + frac);
+  let den = 10n ** BigInt(frac.length);
+  const e = Number(m[3] ?? 0);
+  if (e > 0) num *= 10n ** BigInt(e);
+  else den *= 10n ** BigInt(-e);
+  return { num, den };
+}
+
+/** A Pyth feed id as an account holds it, in hex: lower case, no 0x. */
+export const feedKey = (id) => String(id).toLowerCase().replace(/^0x/, "");
+
+function readInt(view, offset, type) {
+  if (type === "u64") return view.getBigUint64(offset, true);
+  if (type === "i64") return view.getBigInt64(offset, true);
+  if (type === "u32") return BigInt(view.getUint32(offset, true));
+  return BigInt(view.getInt32(offset, true));
+}
+
+/**
+ * The price in a watched account, as the config describes it: `{ price,
+ * exponent, timeS }` (BigInt price and time), or `{ problem }`. `account` is
+ * what was read (`{ owner, bytes }`), null when there is none, undefined
+ * when it could not be read (`error` says why). An account owned by another
+ * program than `watch.owner` is refused, as every account the guardian reads
+ * is (docs/09, finding 146): anyone can write the expected bytes into an
+ * account of their own. So is one whose length or expected bytes differ:
+ * the config describes another account, and reading it would be a guess.
+ */
+export function watchedPrice(account, watch, error = null) {
+  if (account === undefined) return { problem: `could not be read${error ? ` (${error})` : ""}` };
+  if (account === null) return { problem: "does not exist" };
+  const wrongOwner = ownerProblem(watch.account, account, watch.owner);
+  if (wrongOwner) return { problem: wrongOwner };
+  const d = account.bytes;
+  if (!(d instanceof Uint8Array)) return { problem: "came back without data" };
+  if (watch.length !== undefined && d.length !== watch.length) return { problem: `is ${d.length} bytes, not ${watch.length}: not the account the config describes` };
+  for (const x of watch.expect ?? []) {
+    const want = x.hex.toLowerCase();
+    const got = Array.from(d.slice(x.offset, x.offset + want.length / 2), (b) => b.toString(16).padStart(2, "0")).join("");
+    if (got !== want) return { problem: `has ${got || "nothing"} at byte ${x.offset}, not ${want}: not the account the config describes` };
+  }
+  const p = watch.price;
+  const t = watch.timestamp;
+  if (p.offset + PRICE_TYPES[p.type] > d.length || t.offset + TIME_TYPES[t.type] > d.length) return { problem: `is ${d.length} bytes, too short for the price and its time` };
+  const view = new DataView(d.buffer, d.byteOffset, d.byteLength);
+  return { price: readInt(view, p.offset, p.type), exponent: p.exponent, timeS: readInt(view, t.offset, t.type) };
+}
+
+/**
+ * The reference price in a watch's Pyth account: `{ price, conf, exponent,
+ * publishTimeS }` (BigInt but the exponent), or `{ problem }`. Read as the
+ * Vault reads a price (programs/vault/src/pyth.rs): owned by the Pyth
+ * receiver, a `PriceUpdateV2`, Full verification only, and of the feed the
+ * watch names; any other account, a Partial update, or another feed's, is
+ * no reference. Neither is an exponent past ±30.
+ */
+export function referencePrice(account, watch, error = null) {
+  if (account === undefined) return { problem: `could not be read${error ? ` (${error})` : ""}` };
+  if (account === null) return { problem: "does not exist" };
+  const wrongOwner = ownerProblem(watch.reference.account, account, PYTH_RECEIVERS);
+  if (wrongOwner) return { problem: wrongOwner };
+  const { update, problem } = readPriceUpdate(account.bytes);
+  if (problem) return { problem };
+  const want = feedKey(watch.reference.feedId);
+  if (update.feedId !== want) return { problem: `is feed ${update.feedId}, not ${want}` };
+  if (update.expo < -MAX_EXPONENT || update.expo > MAX_EXPONENT) return { problem: `has exponent ${update.expo}, past ±${MAX_EXPONENT}` };
+  return { price: update.price, conf: update.conf, exponent: update.expo, publishTimeS: update.publishTime };
+}
+
+/** `v × 10^e` written out exactly. */
+function decimal(v, e) {
+  const sign = v < 0n ? "-" : "";
+  let s = (v < 0n ? -v : v).toString();
+  if (e >= 0) return `${sign}${s}${"0".repeat(e)}`;
+  s = s.padStart(-e + 1, "0");
+  return `${sign}${s.slice(0, e)}.${s.slice(e)}`;
+}
+
+/**
+ * One watch at `nowS`, from the venue's price and the reference:
+ *   "blind":    the venue's account or the reference cannot be judged
+ *               (missing, unreadable, stale, not positive); never a freeze;
+ *   "stale":    the venue's price is older than `maxAgeS`: not judged;
+ *   "deviates": `|venue − reference| > maxDeviation × reference + conf`;
+ *   "within":   otherwise.
+ * The prices and the confidence are brought to the smaller exponent and
+ * compared in integers, with the bound as an exact fraction (`fractionOf`):
+ * a price exactly at the band's edge is within it, above it or below. The
+ * confidence only ever widens the band. A time more than `maxAgeS` ahead of
+ * `nowS` is not fresh either (a clock that far off, or a wrong account).
+ */
+export function priceVerdict(watch, venue, reference, nowS) {
+  if (venue.problem) return { status: "blind", why: `the watched account ${venue.problem}` };
+  if (reference.problem) return { status: "blind", why: `the reference account ${reference.problem}` };
+  if (reference.price <= 0n) return { status: "blind", why: `the reference price is ${reference.price}, not positive` };
+  const now = BigInt(nowS);
+  const maxAge = BigInt(watch.maxAgeS);
+  const fresh = (t) => now - t <= maxAge && t - now <= maxAge;
+  const published = BigInt(reference.publishTimeS);
+  if (!fresh(published)) return { status: "blind", why: `the reference is stale: published at ${published}, ${now - published}s before now, past maxAgeS ${watch.maxAgeS}` };
+  if (!fresh(venue.timeS)) return { status: "stale", why: `posted at ${venue.timeS}, ${now - venue.timeS}s before now, past maxAgeS ${watch.maxAgeS}` };
+  const e = Math.min(venue.exponent, reference.exponent);
+  const v = venue.price * 10n ** BigInt(venue.exponent - e);
+  const r = reference.price * 10n ** BigInt(reference.exponent - e);
+  const c = reference.conf * 10n ** BigInt(reference.exponent - e);
+  const gap = v > r ? v - r : r - v;
+  const { num, den } = fractionOf(watch.maxDeviation);
+  const ppm = (gap * 1_000_000n) / r;
+  const shown = { venue: decimal(v, e), reference: decimal(r, e), conf: decimal(c, e), percent: `${ppm / 10_000n}.${(ppm % 10_000n).toString().padStart(4, "0")}%` };
+  return { status: gap * den > num * r + c * den ? "deviates" : "within", ...shown };
+}
+
+/**
+ * One finished sample (cloud/guardian/pricewatch.mjs `PriceSampler`) judged
+ * at `nowS`: the freeze to send, if any, and the lines to log. Per watch,
+ * kept in `state.priceWatch`:
+ *   - a deviation counts toward `confirmations` (default 2) judged samples
+ *     in a row; any other verdict (within, stale, blind) starts the count
+ *     again. At the count it freezes, through the usual freeze action (its
+ *     own reason; the incident hold follows when it lands), unless the
+ *     protocol is frozen or a freeze is on its way; then it is said once per
+ *     price;
+ *   - a price a guardian quorum has since unfrozen over (`state.unfrozenAt`)
+ *     does not freeze again: the quorum weighed it. A new price does. That
+ *     memory is kept in the state file (`priceMemory`);
+ *   - blind: alerted at once, again every PRICE_BLIND_REPEAT_S while it
+ *     lasts, and its end is logged;
+ *   - a stale venue price is logged once, not judged.
+ */
+export function priceWatchCheck(state, watches, sample, nowS, policy = DEFAULT_POLICY) {
+  const actions = [];
+  const lines = [];
+  const records = (state.priceWatch ??= new Map());
+  const read = (address) => [sample?.accounts?.get(address), sample?.errors?.get(address)];
+  for (const watch of watches) {
+    const name = watchName(watch);
+    const rec = records.get(name) ?? { status: null, blindAlertedS: null, deviating: null, streak: 0 };
+    records.set(name, rec);
+    const [venueAccount, venueError] = read(watch.account);
+    const [referenceAccount, referenceError] = read(watch.reference.account);
+    const venue = watchedPrice(venueAccount, watch, venueError);
+    const reference = referencePrice(referenceAccount, watch, referenceError);
+    const v = priceVerdict(watch, venue, reference, nowS);
+    const was = rec.status;
+    rec.status = v.status;
+    if (v.status !== "deviates") rec.streak = 0;
+    if (v.status === "blind") {
+      if (was !== "blind" || nowS - rec.blindAlertedS >= PRICE_BLIND_REPEAT_S) {
+        rec.blindAlertedS = nowS;
+        lines.push({ level: "warn", alert: "price_blind", watch: name, msg: `price watch ${name} is blind: ${v.why}. It never freezes on what it cannot see; every other rule works as before` });
+      }
+      continue;
+    }
+    if (was === "blind") lines.push({ msg: `price watch ${name} sees again (the venue's price is ${v.status})`, watch: name });
+    if (v.status === "stale") {
+      if (was !== "stale") lines.push({ msg: `price watch ${name}: the venue's price was ${v.why}; not judged until a new one`, watch: name });
+      continue;
+    }
+    if (v.status === "within") {
+      rec.deviating = null;
+      continue;
+    }
+    rec.streak += 1;
+    const pair = `${venue.price}@${venue.timeS}`;
+    if (rec.deviating?.pair !== pair) rec.deviating = { pair, sinceS: nowS, said: false, weighed: false };
+    const need = watch.confirmations ?? PRICE_CONFIRMATIONS;
+    const reason = `price watch ${name}: the venue's price ${v.venue} differs from its reference ${v.reference} (± ${v.conf}, Pyth ${feedKey(watch.reference.feedId).slice(0, 8)}…) by ${v.percent}, past maxDeviation ${watch.maxDeviation} plus the confidence, on ${rec.streak} sample(s) in a row, both within ${watch.maxAgeS}s: a stolen oracle key can show here before an outflow`;
+    if (rec.streak < need) {
+      lines.push({ msg: `${reason}; ${need - rec.streak} more in a row before it freezes`, watch: name });
+      continue;
+    }
+    if (state.unfrozenAt != null && rec.deviating.sinceS <= state.unfrozenAt) {
+      if (!rec.deviating.weighed) lines.push({ msg: `${reason}; a guardian quorum has unfrozen since this price was posted, so it does not freeze again for it`, watch: name });
+      rec.deviating.weighed = true;
+      continue;
+    }
+    if (state.freezing || nowS < state.frozenUntil) {
+      if (!rec.deviating.said) lines.push({ level: "warn", alert: "price_deviation", watch: name, msg: `${reason}; the protocol is already frozen` });
+      rec.deviating.said = true;
+      continue;
+    }
+    state.freezing = true;
+    rec.deviating.said = true;
+    actions.push({ type: "freeze", secs: policy.freezeSecs, reason });
+  }
+  return { actions, lines };
+}
+
+/**
+ * What the price watch must remember across a restart, for the state file:
+ * when a guardian quorum last unfroze, and each watch's deviating price and
+ * when it was first seen. Without them a restart within `maxAgeS` of a
+ * quorum's unfreeze would freeze again on the price the quorum weighed.
+ */
+export function priceMemory(state) {
+  const deviating = {};
+  for (const [name, r] of state.priceWatch ?? []) if (r.deviating) deviating[name] = { pair: r.deviating.pair, sinceS: r.deviating.sinceS };
+  return { unfrozenAt: state.unfrozenAt ?? null, deviating };
+}
+
+/** `priceMemory`'s record read back into `state`; anything malformed is left out. */
+export function restorePriceMemory(state, saved) {
+  if (Number.isFinite(saved?.unfrozenAt) && (state.unfrozenAt == null || saved.unfrozenAt > state.unfrozenAt)) state.unfrozenAt = saved.unfrozenAt;
+  for (const [name, d] of Object.entries(saved?.deviating ?? {})) {
+    if (typeof d?.pair !== "string" || !/^-?\d+@-?\d+$/.test(d.pair) || !Number.isFinite(d.sinceS)) continue;
+    (state.priceWatch ??= new Map()).set(name, { status: null, blindAlertedS: null, deviating: { pair: d.pair, sinceS: d.sinceS, said: false, weighed: false }, streak: 0 });
+  }
 }

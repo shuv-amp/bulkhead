@@ -1,0 +1,39 @@
+{
+  "note": "getAccountInfo of the Pyth SOL/USD sponsored price feed account, read once from each public RPC at capturedAtS",
+  "account": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+  "capturedAtS": 1796244084,
+  "devnet": {
+    "context": {
+      "apiVersion": "4.5.0-rc.1",
+      "slot": 528787593
+    },
+    "value": {
+      "data": [
+        "IvEjY51+9M1gMUcENA3t3zcf1CRyFI8kjp0abRpesqw6zYt/1dayQwHvDYtv2izrpB2hXUCV0do5Kg0vjtDGx7wPTPrIwoC1bVKHtrABAAAAegsnAAAAAAD4////XIIQawAAAABbghBrAAAAAGaPJrABAAAAj3QmAAAAAAAwqIQfAAAAAAA=",
+        "base64"
+      ],
+      "executable": false,
+      "lamports": 5249481291,
+      "owner": "rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ",
+      "rentEpoch": 18446744073709552000,
+      "space": 134
+    }
+  },
+  "mainnet-beta": {
+    "context": {
+      "apiVersion": "4.4.2",
+      "slot": 476706431
+    },
+    "value": {
+      "data": [
+        "IvEjY51+9M1gMUcENA3t3zcf1CRyFI8kjp0abRpesqw6zYt/1dayQwHvDYtv2izrpB2hXUCV0do5Kg0vjtDGx7wPTPrIwoC1bQvftrABAAAAtbYxAAAAAAD4////PYIQawAAAAA8ghBrAAAAAHJwJbABAAAAF2smAAAAAACS9WkcAAAAAAA=",
+        "base64"
+      ],
+      "executable": false,
+      "lamports": 1825031,
+      "owner": "rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ",
+      "rentEpoch": 18446744073709552000,
+      "space": 134
+    }
+  }
+}
