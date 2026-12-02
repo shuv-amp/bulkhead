@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The on-chain programs: build Floor, Vault and Harbor for sBPF v3 (and check
+# The on-chain programs: build Floor, Vault, Harbor and Quay for sBPF v3 (and check
 # each binary passes the SIMD-0500 gate), then run them in LiteSVM, i.e. the
 # real agave runtime and loader-v3 with the mainnet feature set: every Floor
 # and Vault scenario, the negative tests, compute measurements, and the

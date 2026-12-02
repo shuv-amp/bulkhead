@@ -47,6 +47,8 @@ done
 # BULKHEAD_VAULT_ID (a local deploy's own vault) from being baked in.
 # A local deploy calls build-harbor.sh itself, with its vault and another directory.
 scripts/build-harbor.sh HK5FbaLtvNSPHj9HYbuStfVxXktkoMejJ9GEjn8WCY1b
+# Quay, the margin venue, is bound the same way and checked below with the rest.
+scripts/build-quay.sh HK5FbaLtvNSPHj9HYbuStfVxXktkoMejJ9GEjn8WCY1b
 python3 - <<'PY'
 import glob, sys
 sys.path.insert(0, "reference")
