@@ -42,6 +42,13 @@ export class VaultClient {
     return this.ix(14, new Uint8Array(0), [w(this.protocol), s(guardian)]);
   }
   /**
+   * After an incident is cleaned up (no ticket pending), clamps the vault's
+   * limiter to "just emptied", never more: a live guardian or the admin.
+   */
+  resetBacklog(vault, signer) {
+    return this.ix(16, new Uint8Array(0), [r(this.protocol), w(vault), s(signer)]);
+  }
+  /**
    * Names the ticket id the guardian decided on: ticket addresses are reused
    * once a ticket closes, and the program refuses (WrongTicket) when the
    * address now holds another one.

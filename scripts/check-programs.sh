@@ -6,7 +6,8 @@
 # program-vs-model differential.
 #   scripts/check-programs.sh         # build + LiteSVM tests
 #   E2E=1 scripts/check-programs.sh   # also, on local validators: the attacker-vs-guardian
-#                                     # run, and a rehearsal of the devnet deploy
+#                                     # run, the Quay run (both venues, every playbook,
+#                                     # the demo service), and a rehearsal of the devnet deploy
 # Requires the Agave CLI v4.3.0 (cargo-build-sbf, solana-test-validator) and,
 # for E2E, Node 20+. The tests use the toolchain in programs/tests/rust-toolchain.toml.
 set -euo pipefail
@@ -21,6 +22,8 @@ echo "== clippy (the LiteSVM harness: its own workspace)"
 if [ "${E2E:-0}" = 1 ]; then
   echo "== end to end (solana-test-validator, Cloud guardian, attacker)"
   cloud/e2e/run.sh
+  echo "== Quay end to end (the plain and the Bulkhead venue, every playbook, the guardian, the demo service)"
+  cloud/e2e/quay.sh
   echo "== deploy rehearsal (fresh validator, real loader deploys, market setup, early seal refused)"
   scripts/deploy-dryrun.sh
 fi

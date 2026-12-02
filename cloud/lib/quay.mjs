@@ -254,9 +254,15 @@ export function decodeOutcome(d) {
   return { backed: v.getBigUint64(0, true), instant: v.getBigUint64(8, true), queued: v.getBigUint64(16, true), ticketId: v.getBigUint64(24, true), etaS: Number(v.getBigInt64(32, true)) };
 }
 
-/** Market ids of the trader's open positions, in slot order; `except` left out. */
+/**
+ * Market ids of the trader's open positions, in slot order; `except` left
+ * out. `except` may be a number or a BigInt, as `trade`'s `marketId` may: a
+ * BigInt used to match nothing, so the traded market stayed in the list and
+ * a trade that needed a margin check failed with WrongMarket.
+ */
 export function openMarketIds(trader, except = null) {
-  return trader.positions.filter((p) => p.size !== 0n && p.market !== except).map((p) => p.market);
+  const skip = except === null ? null : Number(int(except, "u16", "market id"));
+  return trader.positions.filter((p) => p.size !== 0n && p.market !== skip).map((p) => p.market);
 }
 
 const u16le = (v) => Uint8Array.of(v & 0xff, (v >> 8) & 0xff);

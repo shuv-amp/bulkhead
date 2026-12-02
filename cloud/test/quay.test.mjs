@@ -229,6 +229,20 @@ test("Venue, Market and Trader decode from bytes laid out by hand", () => {
   assert.deepEqual(openMarketIds(t, 0), [2]);
 });
 
+test("openMarketIds leaves the traded market out whether its id is a number or a BigInt, as trade() takes either", async () => {
+  // Found on a validator: trading the position in slot 0 with marketId 0n
+  // named market 0 again among the others, where the program reads the next
+  // position's market, and the trade failed with WrongMarket (9032).
+  const t = decodeTrader(traderBytes([[0, 10_000_000n, 150_000_000n], [2, -100_000_000n, 600_000n]]));
+  assert.deepEqual(openMarketIds(t, 0n), [2]);
+  assert.deepEqual(openMarketIds(t, 2n), [0]);
+  assert.throws(() => openMarketIds(t, 70_000), /outside u16/);
+  const q = await new QuayClient(QUAY, { custody: "plain", mint: MINT }).init();
+  const ix = await q.trade({ owner: PEOPLE.owner, marketId: 0n, delta: 1n, others: openMarketIds(t, 0n) });
+  const book = await addressBook();
+  assert.deepEqual(ix.accounts.slice(3).map((a) => b58encode(a.pubkey)), [book["market 0"], book["market 2"]], "the traded market, then the other position's");
+});
+
 test("a decoder refuses a wrong length or discriminator", () => {
   for (const [decode, bytes, name] of [[decodeVenue, venueBytes(), "venue"], [decodeMarket, marketBytes(), "market"], [decodeTrader, traderBytes([]), "trader"]]) {
     assert.throws(() => decode(bytes.slice(0, -1)), new RegExp(`not a Quay ${name} account: ${bytes.length - 1} bytes`));
