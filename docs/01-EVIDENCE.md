@@ -94,6 +94,8 @@ Source: solgov's public API (`https://api.solgov.xyz/api/state`), a Colosseum Fr
 | Dean Little's abort binary: 136 bytes, `e_machine 0xF7`, `e_flags 3` (v3) | measured | our read of `deploy/sbpf-asm-abort.so` |
 
 | On-chain status, queried 26–27 Sep 2026 (`getAccountInfo` on the feature accounts): sBPF v3 deployment active on **mainnet since slot 428,976,000** and on devnet since slot 461,808,000; **SIMD-0500 not active** on either; mainnet and devnet run Agave 4.3.0 | measured | public RPC; feature ids in agave `feature-set/src/lib.rs` |
+| The same read on 2 Dec 2026, Helius and the public RPC agreeing: **SIMD-0500 is active on devnet since slot 528,768,000**, the first slot of epoch 1224 (2 Dec 2026, 19:22:55 UTC). **Not active on mainnet**: the feature's address holds 0.01 SOL there but belongs to the System program and has no data, so it is not a feature account yet | measured | Helius and public RPC; `tools/floor_check.py` prints it for the cluster it queries |
+| Slots are no longer 400 ms: 0.215 s on mainnet and 0.239 s on devnet, averaged over the 20,000,000 slots before 2 Dec 2026 (`getBlockTime` at both ends). A delay counted in slots shrinks with them; Vault and Floor count seconds of the cluster clock | measured | Helius RPC |
 | SIMD-0500's feature: `disable_sbpf_v0_v1_v2_deployment` (`B8JJXCy5amZyWG9r7EnUYLwzXSXTxG7GZ1qZ1qggo83g`); a v3 ELF has `e_flags == 3` exactly (`e_flags 4` decodes to an unenabled V4; agave's `max_sbpf_version` is V3) | measured | agave `syscalls/src/lib.rs`, solana-sbpf `get_sbpf_version` |
 | **Loader-v4 was abandoned**: its feature id is `LoaderV4WasAbandoned11111111111111111111111` | measured | agave `feature-set/src/lib.rs` |
 

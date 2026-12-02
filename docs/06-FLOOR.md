@@ -49,7 +49,7 @@ Each was checked in agave's source (master `f771659`, 26 Sep 2026) or on-chain; 
 4. **Loader-v4 was abandoned.** Its feature id is `LoaderV4WasAbandoned11111111111111111111111`. Swapping in an abort binary through loader-v3 is the only way to stop a program.
 5. **SIMD-0500** (`disable_sbpf_v0_v1_v2_deployment`, feature `B8JJXCy5amZyWG9r7EnUYLwzXSXTxG7GZ1qZ1qggo83g`) makes `Upgrade` accept only sBPF v3.
    - v3 means `e_flags == 3`. agave's `max_sbpf_version` is V3; `e_flags = 4` decodes to an unenabled V4.
-   - Not active on mainnet or devnet as of 27 Sep 2026. sBPF v3 deployment is active on both (mainnet since slot 428,976,000).
+   - Active on devnet since slot 528,768,000 (2 Dec 2026); not active on mainnet as of that day (`01 §5`). `tools/floor_check.py` reports it for the cluster it queries. sBPF v3 deployment is active on both (mainnet since slot 428,976,000).
 
 ## 4. State
 
@@ -135,7 +135,7 @@ Between the steps, 17 forbidden actions were simulated, and each failed with its
 
 ## 8. SIMD-0500: the one-way door
 
-After SIMD-0500 activates, `Upgrade` accepts only sBPF v3. So:
+Where SIMD-0500 is active (devnet since 2 Dec 2026, `01 §5`), `Upgrade` accepts only sBPF v3. So:
 - **The abort binaries must be v3.** They are, and CI checks them.
 - **A pre-v3 program can still be stopped, but can't come back** until it ships a v3 build. Its snapshot is pre-v3 too.
 - Floor records `elf_is_v3` at registration, upgrade and restore (a stop leaves it unchanged: it still describes the stopped code, the one a restore brings back), and the status page flags a pre-v3 program ("build and test a v3 binary"). A stop of such a program after SIMD-0500 can only be undone with a v3 build.
