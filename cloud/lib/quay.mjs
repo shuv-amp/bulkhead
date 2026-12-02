@@ -16,7 +16,7 @@
 // The arithmetic is math.rs's, in BigInt: a client shows a trader the
 // figures the program will compute, to the base unit, before they sign.
 
-import { key, findPda, concat, b58encode, IDS } from "./solana.mjs";
+import { key, findPda, concat, b58encode, IDS, checkedInt as int, u8, u16le, u32le, u64le, i64le } from "./solana.mjs";
 import { VaultClient } from "./bulkhead.mjs";
 
 // --- the on-chain facts ------------------------------------------------------
@@ -137,8 +137,6 @@ export const OUTCOME_LEN = 40;
 
 // --- byte codec ------------------------------------------------------------------
 
-const U16_MAX = 0xffffn;
-const U32_MAX = 0xffff_ffffn;
 const U64_MAX = (1n << 64n) - 1n;
 const I64_MIN = -(1n << 63n);
 const I64_MAX = (1n << 63n) - 1n;
@@ -147,7 +145,10 @@ const I128_MIN = -(1n << 127n);
 const I128_MAX = (1n << 127n) - 1n;
 
 const WIDTH = { key: 32, u8: 1, u16: 2, u32: 4, u64: 8, i64: 8, time: 8 };
-const RANGE = { u8: [0n, 0xffn], u16: [0n, U16_MAX], u32: [0n, U32_MAX], u64: [0n, U64_MAX], i64: [I64_MIN, I64_MAX] };
+// `int(v, type, what)` is lib/solana.mjs's `checkedInt`: `v` as a BigInt of
+// `type`, a value outside it refused, never wrapped. Its encoders, used for
+// instruction data below, check the same way.
+const ENCODERS = { u8, u16: u16le, u32: u32le, u64: u64le, i64: i64le };
 
 function widthOf(type) {
   if (Array.isArray(type)) return type[0] * sizeOf(type[1]);
@@ -172,33 +173,12 @@ export function offsetOf(layout, name) {
   throw new Error(`no field ${name}`);
 }
 
-/** `v` as an integer of `type`: a value outside it is refused, never wrapped. */
-function int(v, type, what) {
-  let x;
-  try {
-    x = BigInt(v);
-  } catch {
-    throw new RangeError(`${what}: ${String(v)} is not an integer`);
-  }
-  const [lo, hi] = RANGE[type];
-  if (x < lo || x > hi) throw new RangeError(`${what}: ${x} is outside ${type}`);
-  return x;
-}
-
 function encode(fields, values, what) {
   const parts = fields.map(([name, type]) => {
     const v = values[name];
     if (v === undefined || v === null) throw new Error(`${what}: ${name} is required`);
     if (type === "key") return key(v);
-    const x = int(v, type, `${what}.${name}`);
-    const b = new Uint8Array(WIDTH[type]);
-    const view = new DataView(b.buffer);
-    if (type === "u8") b[0] = Number(x);
-    else if (type === "u16") view.setUint16(0, Number(x), true);
-    else if (type === "u32") view.setUint32(0, Number(x), true);
-    else if (type === "u64") view.setBigUint64(0, x, true);
-    else view.setBigInt64(0, x, true);
-    return b;
+    return ENCODERS[type](v, `${what}.${name}`);
   });
   return concat(...parts);
 }
@@ -265,8 +245,6 @@ export function openMarketIds(trader, except = null) {
   return trader.positions.filter((p) => p.size !== 0n && p.market !== skip).map((p) => p.market);
 }
 
-const u16le = (v) => Uint8Array.of(v & 0xff, (v >> 8) & 0xff);
-
 // --- PDAs and builders ---------------------------------------------------------
 
 /**
@@ -300,7 +278,7 @@ export class QuayClient {
   }
   /** `["market", id u16 le]`. */
   async market(id) {
-    return (await findPda([SEEDS.market, u16le(Number(int(id, "u16", "market id")))], this.program))[0];
+    return (await findPda([SEEDS.market, u16le(id, "market id")], this.program))[0];
   }
   /** `["trader", owner]`. */
   async trader(owner) {
@@ -428,7 +406,7 @@ function tailFor(name, custody) {
  * (`{ account, feedId }`).
  */
 export async function priceWatchEntry({ program, marketId, reference, maxDeviation, maxAgeS, confirmations = 2, name = `market ${marketId}` }) {
-  const [account] = await findPda([SEEDS.market, u16le(Number(int(marketId, "u16", "market id")))], program);
+  const [account] = await findPda([SEEDS.market, u16le(marketId, "market id")], program);
   const m = LAYOUTS.market;
   const hex = (bytes) => Array.from(bytes, (x) => x.toString(16).padStart(2, "0")).join("");
   return {

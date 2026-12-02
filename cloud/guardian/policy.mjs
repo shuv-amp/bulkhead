@@ -198,6 +198,34 @@ const POLICY_RULES = {
 };
 const BASE58_KEY = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
+/**
+ * Settings the guardian multiplies by in fixed point, how finely, and what a
+ * value above 0 that rounds to nothing would do. `scaleBy` takes a fraction
+ * in millionths (the weight's part above 1 too), the outflow alert compares
+ * in thousandths. A typo like 0.0000001 used to pass the range check and give
+ * a freeze threshold of 0, met by the first unbacked payout.
+ */
+const ROUNDED = {
+  freezeFractionOfWorst1h: { per: 1_000_000, least: "0.000001", means: "a 1-hour freeze threshold of 0: the first unbacked payout would freeze the protocol" },
+  freezeFractionOfWorst24h: { per: 1_000_000, least: "0.000001", means: "a 24-hour freeze threshold of 0: the first unbacked payout would freeze the protocol" },
+  freezeFractionOfWorst72h: { per: 1_000_000, least: "0.000001 (0 turns the rule off)", means: "a 72-hour freeze threshold of 0: the first unbacked payout would freeze the protocol" },
+  freshRecipientAlertFraction: { per: 1_000_000, least: "0.000001 (0 turns the alert off)", means: "an alert on any payout to a fresh recipient" },
+  alertFractionOfThreshold: { per: 1_000, least: "0.001 (0 turns the alerts off)", means: "an outflow alert every outflowAlertEveryS, with no outflow at all" },
+  freshRecipientWeight: { per: 1_000_000, above: 1, least: "1.000001 (1 counts fresh recipients as any other)", means: "a weight of exactly 1" },
+};
+
+/** A value above 0 (above 1 for a weight) that the arithmetic rounds to 0 is refused. */
+function checkRounding(name, v) {
+  const r = ROUNDED[name];
+  if (!r || typeof v !== "number") return;
+  const part = v - (r.above ?? 0);
+  // The same expression the arithmetic uses, so exactly what it rounds to 0.
+  if (part > 0 && Math.round(part * r.per) === 0) {
+    const what = r.above ? ["too close to 1 to count", "its part above 1"] : ["too small to count", "it"];
+    throw new Error(`policy.${name}: ${JSON.stringify(v)} is ${what[0]}: in ${r.per === 1_000 ? "thousandths" : "millionths"} ${what[1]} rounds to 0, which would mean ${r.means}. The smallest usable value is ${r.least}`);
+  }
+}
+
 function checkField(name, v, [kind, lo, hi]) {
   const bad = (what) => { throw new Error(`policy.${name}: ${JSON.stringify(v)} is not ${what}`); };
   switch (kind) {
@@ -220,6 +248,7 @@ export function checkPolicy(policy) {
   for (const name of Object.keys(policy)) {
     if (!Object.hasOwn(POLICY_RULES, name)) throw new Error(`policy.${name} is not a policy setting (a typo? the settings are DEFAULT_POLICY's, cloud/guardian/policy.mjs)`);
     checkField(name, policy[name], POLICY_RULES[name]);
+    checkRounding(name, policy[name]);
   }
   if (policy.minPriorityMicroLamports > policy.maxPriorityMicroLamports || policy.freezeMinPriorityMicroLamports > policy.maxPriorityMicroLamports) {
     throw new Error("policy: the minimum priority prices must not exceed maxPriorityMicroLamports");

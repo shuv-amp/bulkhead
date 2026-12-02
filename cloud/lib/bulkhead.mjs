@@ -1,7 +1,7 @@
 // Instruction builders for Bulkhead Vault and Floor, and the views a guardian
 // reads. Account orders follow programs/vault/src and programs/floor/src.
 
-import { key, findPda, concat, i64le, u64le, IDS, decodeAttestation, b58encode as b58, ownerProblem, SYSVAR_OWNER } from "./solana.mjs";
+import { key, findPda, concat, u8, i64le, u64le, IDS, decodeAttestation, b58encode as b58, ownerProblem, SYSVAR_OWNER } from "./solana.mjs";
 
 const w = (pubkey) => ({ pubkey: key(pubkey), writable: true });
 const r = (pubkey) => ({ pubkey: key(pubkey) });
@@ -27,13 +27,13 @@ export class VaultClient {
     return a;
   }
   ix(tag, args, accounts) {
-    return { programId: this.program, accounts, data: concat(Uint8Array.of(tag), args) };
+    return { programId: this.program, accounts, data: concat(u8(tag, "instruction tag"), args) };
   }
   /** Scope: null = whole protocol, else a vault address. */
   freeze(guardian, secs, vault = null) {
     const a = [w(this.protocol), s(guardian)];
     if (vault) a.push(w(vault));
-    return this.ix(12, concat(Uint8Array.of(vault ? 1 : 0), i64le(secs)), a);
+    return this.ix(12, concat(Uint8Array.of(vault ? 1 : 0), i64le(secs, "freeze seconds")), a);
   }
   unfreeze(guardians, vault = null) {
     return this.ix(13, Uint8Array.of(vault ? 1 : 0), [w(this.protocol), vault ? w(vault) : r(this.protocol), ...guardians.map((g) => s(g))]);
@@ -55,12 +55,12 @@ export class VaultClient {
    */
   cancelTicket(vault, ticket, signer, rentReceiver, ticketId) {
     if (ticketId == null) throw new Error("cancelTicket needs the ticket id");
-    return this.ix(10, u64le(BigInt(ticketId)), [r(this.protocol), w(vault), w(ticket), s(signer), w(rentReceiver)]);
+    return this.ix(10, u64le(ticketId, "ticket id"), [r(this.protocol), w(vault), w(ticket), s(signer), w(rentReceiver)]);
   }
   /** Delays a ticket by `secs` (≤ 24h a call, ≤ 7 days in all); names its id, as a cancel does. */
   extendTicket(ticket, guardian, secs, ticketId) {
     if (ticketId == null) throw new Error("extendTicket needs the ticket id");
-    return this.ix(11, concat(i64le(secs), u64le(BigInt(ticketId))), [r(this.protocol), w(ticket), s(guardian)]);
+    return this.ix(11, concat(i64le(secs, "extension seconds"), u64le(ticketId, "ticket id")), [r(this.protocol), w(ticket), s(guardian)]);
   }
   vetoChange(change, guardian) {
     return this.ix(19, new Uint8Array(0), [r(this.protocol), w(change), s(guardian)]);
@@ -77,11 +77,11 @@ export class VaultClient {
   }
   /** A ticket's address: named by its payer and the payer's nonce, not by its id. */
   async ticketAddress(payer, nonce) {
-    const [t] = await findPda(["ticket", this.protocol, key(payer), u64le(nonce)], this.program);
+    const [t] = await findPda(["ticket", this.protocol, key(payer), u64le(nonce, "nonce")], this.program);
     return t;
   }
   async changeAddress(id) {
-    const [c] = await findPda(["change", this.protocol, u64le(id)], this.program);
+    const [c] = await findPda(["change", this.protocol, u64le(id, "change id")], this.program);
     return c;
   }
   /**
@@ -135,7 +135,7 @@ export class FloorClient {
     return this;
   }
   ix(tag, args, accounts) {
-    return { programId: this.program, accounts, data: concat(Uint8Array.of(tag), args) };
+    return { programId: this.program, accounts, data: concat(u8(tag, "instruction tag"), args) };
   }
   /**
    * Stops the program. `snapshot`: the pinned snapshot buffer, required while
@@ -154,11 +154,11 @@ export class FloorClient {
   register(payer, currentAuthority, owner, guardians, threshold, intervalS, delayS) {
     const args = concat(
       key(owner),
-      Uint8Array.of(guardians.length),
+      u8(guardians.length, "guardian count"),
       ...guardians.map((g) => key(g)),
-      Uint8Array.of(threshold),
-      i64le(intervalS),
-      i64le(delayS),
+      u8(threshold, "threshold"),
+      i64le(intervalS, "heartbeat interval"),
+      i64le(delayS, "delay"),
     );
     return this.ix(0, args, [
       s(payer, true), w(this.config), r(this.authority), r(this.protected), w(this.programdata),
@@ -207,7 +207,7 @@ export class FloorClient {
   propose(owner, kind, target, payload = new Uint8Array(0)) {
     const a = [w(this.config), s(owner)];
     if (kind === 1 || kind === 2) a.push(r(target));
-    return this.ix(4, concat(Uint8Array.of(kind), key(target), payload), a);
+    return this.ix(4, concat(u8(kind, "proposal kind"), key(target), payload), a);
   }
   /** Execute a pending SetGuardians / SetOwner / SetDelay / SetRecovery (anyone). */
   executeConfig() {
@@ -255,7 +255,7 @@ export class FloorClient {
     return this.ix(11, new Uint8Array(0), [w(this.config), s(owner)]);
   }
   veto(guardian, proposalId = null) {
-    const data = proposalId == null ? new Uint8Array(0) : u64le(proposalId);
+    const data = proposalId == null ? new Uint8Array(0) : u64le(proposalId, "proposal id");
     return this.ix(5, data, [w(this.config), s(guardian)]);
   }
   heartbeat(guardian) {

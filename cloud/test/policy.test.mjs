@@ -63,6 +63,33 @@ test("thresholds scale in integers past 2^53", () => {
   assert.equal(scaleBy(100n, 1.5), 150n);
 });
 
+test("a policy fraction too small for the arithmetic is refused by name, not rounded to a threshold of 0", () => {
+  // scaleBy works in millionths: 0.0000001 makes every threshold 0, and the
+  // first unbacked payout, however small, freezes the protocol.
+  assert.equal(scaleBy(worst1h, 0.0000001), 0n);
+  const typo = { ...DEFAULT_POLICY, freezeFractionOfWorst1h: 0.0000001 };
+  assert.equal(assess(newState(), released({ instant: 1n }), { worst1h, now: 0 }, typo)[0].type, "freeze");
+  for (const name of ["freezeFractionOfWorst1h", "freezeFractionOfWorst24h", "freezeFractionOfWorst72h", "freshRecipientAlertFraction"]) {
+    assert.throws(() => checkPolicy({ ...DEFAULT_POLICY, [name]: 0.0000001 }), new RegExp(`^Error: policy\\.${name}: 1e-7 is too small to count: in millionths it rounds to 0, .* The smallest usable value is 0\\.000001`));
+    assert.throws(() => checkPolicy({ ...DEFAULT_POLICY, [name]: 4.9e-7 }), new RegExp(`policy\\.${name}: 4\\.9e-7 is too small`));
+    // From 5e-7 it rounds to one millionth, as scaleBy does.
+    assert.equal(scaleBy(10n ** 6n, 5e-7), 1n);
+    assert.doesNotThrow(() => checkPolicy({ ...DEFAULT_POLICY, [name]: 5e-7 }));
+    assert.doesNotThrow(() => checkPolicy({ ...DEFAULT_POLICY, [name]: 0.000001 }));
+  }
+  // The outflow alert compares in thousandths: below 0.0005 it alerted with no outflow at all.
+  assert.throws(() => checkPolicy({ ...DEFAULT_POLICY, alertFractionOfThreshold: 0.0004 }), /policy\.alertFractionOfThreshold: 0\.0004 is too small to count: in thousandths .* smallest usable value is 0\.001/);
+  assert.doesNotThrow(() => checkPolicy({ ...DEFAULT_POLICY, alertFractionOfThreshold: 0.001 }));
+  // A weight's part above 1 goes through scaleBy too: 1.0000001 was 1.
+  assert.throws(() => checkPolicy({ ...DEFAULT_POLICY, freshRecipientWeight: 1.0000001 }), /policy\.freshRecipientWeight: 1\.0000001 is too close to 1 to count: in millionths its part above 1 rounds to 0, .* smallest usable value is 1\.000001/);
+  assert.doesNotThrow(() => checkPolicy({ ...DEFAULT_POLICY, freshRecipientWeight: 1.000001 }));
+  assert.doesNotThrow(() => checkPolicy({ ...DEFAULT_POLICY, freshRecipientWeight: 1 }));
+  // 0 keeps its meaning: off where 0 turns a rule off, refused where it was.
+  assert.doesNotThrow(() => checkPolicy({ ...DEFAULT_POLICY, freezeFractionOfWorst72h: 0, alertFractionOfThreshold: 0, freshRecipientAlertFraction: 0 }));
+  assert.throws(() => checkPolicy({ ...DEFAULT_POLICY, freezeFractionOfWorst1h: 0 }), /fraction in \(0, 1\]/);
+  assert.throws(() => checkPolicy({ ...DEFAULT_POLICY, freezeFractionOfWorst24h: 0 }), /fraction in \(0, 1\]/);
+});
+
 test("one mint's outflow does not fill another mint's window", () => {
   const other = "11111111111111111111111111111111";
   const s = newState();
