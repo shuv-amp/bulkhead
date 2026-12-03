@@ -4,10 +4,10 @@ Every number shown in a video or on a page comes from a scenario that actually e
 
 Environments:
 - **LiteSVM** (`programs/tests`): the real agave runtime and loader, the mainnet feature set and the mainnet token program; deterministic clock. Every scenario runs here.
-- **Local validator** (`cloud/e2e/run.sh`): `solana-test-validator` with the programs, a sealed market, the Cloud guardian and an attacker.
+- **Local validator** (`cloud/e2e/run.sh`): `solana-test-validator` with the programs, a sealed market, the Cloud guardian and an attacker. For Quay (S12–S14), `cloud/e2e/quay.sh`: the Vault and Quay in both custody modes, the guardian and a price keeper, each scenario on a fresh validator; its trace is `target/e2e/quay-trace.json`.
 - **Devnet**: public signatures ([below](#devnet-signatures)). Deployed 28 Sep 2026 by `scripts/deploy.sh`, rehearsed first by `scripts/deploy-dryrun.sh` on a fresh local validator. The demo market was sealed on 1 Oct, and S1 ran there that day (below) with `cloud/e2e/s1.sh`, the same script the local end-to-end run uses, on the market that `scripts/deploy.sh` wrote (`world.json`, `keys/`). Floor S10 needs no seal and has already run there.
 
-Status (10 Oct 2026):
+Status (10 Oct 2026; S12–S14, 3 Dec 2026):
 
 | Scenario | Where it runs | Status |
 |---|---|---|
@@ -19,6 +19,9 @@ Status (10 Oct 2026):
 | S9 honest borrower | `tests/vault.rs::s9_…` | **Runs** |
 | S10 Floor lifecycle | `tests/floor.rs::s10_full_lifecycle`; on a real mainnet program's bytes: `scripts/floor-demo.sh` (`06 §7`); on devnet: `scripts/floor-devnet.sh` | **Runs**, also on devnet |
 | S11 liquidation cascade | core only: `crates/bulkhead-core/tests/cascade.rs`; synthetic market | **Runs** (core); a program-level run and a replay of real Pyth history are not done |
+| S12 stolen oracle key (Quay) | `tests/quay.rs::a_stolen_oracle_key_…`, `an_honest_trader_…`, `on_the_plain_twin_the_venues_budget_…`; `cloud/e2e/quay.sh` (`oracle-off`, `oracle-watch`, `oracle-one-tx`, `oracle-patient-off`, `oracle-patient-watch`) | **Runs** on LiteSVM and on a local validator with the guardian; not on devnet |
+| S13 stolen admin key on a venue with its own budget (Quay) | `tests/quay.rs::a_stolen_admin_key_…`, `on_the_plain_twin_a_stolen_admin_key_…`; `cloud/e2e/quay.sh admin` | **Runs** on LiteSVM and on a local validator with the guardian; not on devnet |
+| S14 wrong resolution (Quay) | `tests/quay.rs::a_wrong_resolution_…` (Bulkhead custody); `cloud/e2e/quay.sh resolver` (both) | **Runs** on LiteSVM and on a local validator with the guardian; not on devnet |
 
 ## S1: a compromised admin (Drift class)
 
@@ -139,6 +142,50 @@ The question a lending protocol asks first (`15` §4, item 3): in a crash, do Bu
 - **What would absorb it:** 4%/h and 10%/day absorb a 30% cascade even in the 10-minute crash, with nothing queued. That also doubles what a thief can take (G1 scales with the limits). A lending market chooses between the two and publishes the choice (`07 §4`, step 5).
 
 Not done: the same run on the programs (LiteSVM), and a replay of a real crash day from Pyth history instead of a synthetic path.
+
+## S12: a stolen oracle key (Quay)
+
+**Quay** (`programs/quay`, `19`) is a margin venue whose custody is a Bulkhead vault; the same binary at a second id holds its tokens in a plain token account the venue owns. Each world: a house pool of 1,000,000 USDC, a perpetual at 100, default Vault limits, sealed. The incident class is `01 §11`.
+
+`a_stolen_oracle_key_mints_profit_and_gets_the_burst_then_a_queue`:
+- The thief deposits 10,000, goes long 1,000 units at 100 (all of its margin), posts 400 with the oracle key and closes: 300,000 of profit, paid by the pool on the venue's books.
+- It withdraws everything in requests of 10,000. Its own 10,000 is backed. Then every whole request the burst holds is paid at once: 20,000, the burst the core computes for the vault. The other 280,000 waits as public tickets, at least 6 h out. Every outcome equals the core's prediction.
+- A guardian freezes and cancels every ticket. The thief keeps 20,000 of the pool; the cancelled 280,000 stays in the vault.
+
+`an_honest_trader_takes_their_deposit_out_during_the_freeze`: in the same world, frozen, an honest trader's own 50,000 leaves at once, backed.
+
+**The plain twin** (`on_the_plain_twin_the_venues_budget_stops_the_oracle_thief_and_the_honest_trader_alike`), with a venue budget of 20,000 refilled over an hour: the thief takes 20,000, its own stake included, and is then refused (`BudgetExhausted`). So is the honest trader's own deposit, whole or 10,000 of it.
+
+**Validator, with the Cloud guardian** (`cloud/e2e/quay.sh`; the run committed as `docs/assets/src/quay-run.json`, 22:26–22:34 UTC on 2 Dec 2026, 127 of 127 checks; timings are that run's). The thief's stake is 10,000, its false price $290 against Pyth's $72.6, about 300,000 of profit on the books; an honest trader holds 5,000. The price watch, where on, samples every second and needs two deviating samples.
+
+| Case | The thief got | Frozen by |
+|---|---|---|
+| Plain venue | 20,000, then `BudgetExhausted`; the honest trader's own 5,000 refused with `BudgetExhausted` | — |
+| a: fast, watch off | Its 10,000 and the 20,000 burst; 30,000 queued and cancelled | the outflow rule, 501 ms after the first unbacked payout |
+| b: fast, watch on, false price left on chain | The same | the outflow rule, 831 ms after the first unbacked payout; the watch had seen the price once |
+| c: fast, watch on, false price posted, used and put back in one transaction | The same | the outflow rule, 1,000 ms after the first unbacked payout; the watch logged nothing |
+| d: patient, watch off (pieces of 2,000 every 3 s, at most 18,000, for 60 s) | Its 10,000 and 18,000 of profit | nothing within the 60 s |
+| d: patient, watch on | Its 10,000 and 2,000 of profit; 6,000 queued and cancelled | the price watch, 2,194 ms after the false price |
+
+In every Bulkhead case the run asserts at most the stake plus the burst (or, for d, strictly less with the watch on than off), no ticket pending, and the honest trader's own 5,000 paid at once during the freeze. The Vault's limit bounds the fast thief with the watch on or off; the watch is what froze the patient one (`19 §6`).
+
+Headline: **"The thief's profit waits in public. The honest trader's deposit does not."**
+
+## S13: a stolen admin key on a venue with its own limit (Quay)
+
+`a_stolen_admin_key_lifts_the_venues_own_budget_and_still_gets_the_burst`: the venue's own budget (2% of the pool an hour) refuses a payout of the whole vault (1,050,000; `BudgetExhausted`). The admin key lifts the budget in one instruction. The Vault then refuses the same payout (`QueueFull`: its ticket would be due past the 7-day horizon), pays the burst (20,000) at once, and queues a quarter of the vault (262,500) at least 6 h out. A guardian freezes and cancels it. The thief keeps 20,000, and the honest trader's 50,000 still leaves at once, backed.
+
+`on_the_plain_twin_a_stolen_admin_key_takes_everything`: the lift and the payout in one transaction take all 1,050,000. The books still owe the honest trader 50,000; the token program refuses its withdrawal.
+
+**Validator** (`cloud/e2e/quay.sh admin`, the same run): on the plain venue the admin key lifts the budget and takes all 1,005,000 in one payout, and the honest trader's 5,000 is refused (`InsufficientFunds`). On the Bulkhead venue it gets the 20,000 burst; three more payouts of 10,000 queue, the outflow rule freezes the venue and the guardian cancels them; the honest trader's 5,000 is paid during the freeze.
+
+This is the Drift pattern (`01 §1`) on a venue with a limit of its own: a limit the admin sets is a limit the admin lifts.
+
+## S14: a wrong resolution (Quay)
+
+`a_wrong_resolution_pays_winners_at_the_limiters_pace`: the thief buys 200,000 YES at 5 cents (10,000, paid in full), resolves the market YES with the resolver key, and anyone settles: 190,000 of winnings. A withdrawal of all 200,000 pays the 10,000 stake at once (backed) and queues the 190,000 as one ticket, more than 6 h out; everything else stays in the vault. Not run on the plain twin on LiteSVM.
+
+**Validator** (`cloud/e2e/quay.sh resolver`, the same run): the thief buys 100,000 YES at $0.10 with its 10,000 and resolves YES. On the plain venue it gets 20,000, the budget's worth, and the honest trader's own 5,000 is refused (`BudgetExhausted`). On the Bulkhead venue it gets its 10,000 and the 20,000 burst; 30,000 queues and is cancelled after the freeze; the honest trader's 5,000 is paid during it.
 
 ## Devnet signatures
 

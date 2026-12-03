@@ -40,6 +40,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bulkhead-quay"
+version = "0.1.0"
+dependencies = [
+ "bulkhead-core",
+ "pinocchio",
+ "solana-address",
+]
+
+[[package]]
 name = "bulkhead-vault"
 version = "0.1.0"
 dependencies = [

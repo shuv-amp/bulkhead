@@ -165,3 +165,45 @@ test("a buffer's role matches what close_buffer refuses (docs/09, finding 78)", 
   const toKey = fc.executeRelease(O, P, [A]);
   assert.deepEqual(toKey.accounts.map((a) => [!!a.signer, !!a.writable]), [[false, true], [false, true], [false, false], [false, false], [false, true], [true, false], [false, true]]);
 });
+
+import { u8, u16le, u32le, u64le, i64le } from "../lib/solana.mjs";
+import { computeBudget } from "../lib/signer.mjs";
+
+test("the integer encoders refuse a value outside their type, never wrap it", () => {
+  // DataView takes a value modulo 2^n: u64le(-1n) went out as u64::MAX,
+  // 2^64 + 5 as 5, and i64le(2^63) as -2^63.
+  const hex = (b) => Buffer.from(b).toString("hex");
+  assert.throws(() => u64le(-1n), /^RangeError: -1 is outside u64 \(0 to 18446744073709551615\)$/);
+  assert.throws(() => u64le((1n << 64n) + 5n), /18446744073709551621 is outside u64/);
+  assert.throws(() => i64le(1n << 63n), /9223372036854775808 is outside i64 \(-9223372036854775808 to 9223372036854775807\)/);
+  assert.throws(() => i64le(-(1n << 63n) - 1n), /outside i64/);
+  assert.throws(() => u32le(2 ** 32), /4294967296 is outside u32 \(0 to 4294967295\)/);
+  assert.throws(() => u16le(65_536), /outside u16/);
+  assert.throws(() => u8(256), /256 is outside u8 \(0 to 255\)/);
+  assert.throws(() => u8(-1), /outside u8/);
+  // A fraction or NaN is refused in so many words, not by BigInt's own error.
+  assert.throws(() => u64le(1.5), /^RangeError: 1\.5 is not an integer$/);
+  assert.throws(() => i64le(NaN), /^RangeError: NaN is not an integer$/);
+  assert.throws(() => u32le(0.5, "compute units"), /^RangeError: compute units: 0\.5 is not an integer$/);
+  // Every value inside the type is written exactly, the edges included.
+  assert.equal(hex(u64le((1n << 64n) - 1n)), "ffffffffffffffff");
+  assert.equal(hex(u64le(0)), "0000000000000000");
+  assert.equal(hex(i64le(-(1n << 63n))), "0000000000000080");
+  assert.equal(hex(i64le(-1)), "ffffffffffffffff");
+  assert.equal(hex(i64le((1n << 63n) - 1n)), "ffffffffffffff7f");
+  assert.equal(hex(u32le(0xffff_ffff)), "ffffffff");
+  assert.equal(hex(u16le(0x0102)), "0201");
+  assert.equal(hex(u8(255)), "ff");
+  // The builders name what they refuse.
+  const vc = new VaultClient("11111111111111111111111111111111", "11111111111111111111111111111112");
+  vc.protocol = key("11111111111111111111111111111113");
+  const [vault, ticket, guardian, payer] = ["11111111111111111111111111111114", "11111111111111111111111111111115", "11111111111111111111111111111116", "11111111111111111111111111111117"];
+  assert.throws(() => vc.cancelTicket(vault, ticket, guardian, payer, -1n), /ticket id: -1 is outside u64/);
+  assert.throws(() => vc.extendTicket(ticket, guardian, 1n << 63n, 7n), /extension seconds: 9223372036854775808 is outside i64/);
+  assert.throws(() => vc.freeze(guardian, 1.5), /freeze seconds: 1\.5 is not an integer/);
+  const fc = new FloorClient("11111111111111111111111111111111", "11111111111111111111111111111112");
+  assert.throws(() => fc.register(payer, payer, payer, new Array(256).fill(guardian), 2, 86_400, 259_200), /guardian count: 256 is outside u8/);
+  assert.throws(() => fc.veto(guardian, 1n << 64n), /proposal id: 18446744073709551616 is outside u64/);
+  assert.throws(() => computeBudget(2 ** 32), /compute units: 4294967296 is outside u32/);
+  assert.throws(() => computeBudget(50_000, 1n << 64n), /priority price: 18446744073709551616 is outside u64/);
+});

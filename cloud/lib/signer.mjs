@@ -4,7 +4,7 @@
 
 import { createPrivateKey, createPublicKey, sign as edSign, randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync, statSync, chmodSync } from "node:fs";
-import { b58encode, compileMessage, serializeTransaction, key, concat, u64le } from "./solana.mjs";
+import { b58encode, compileMessage, serializeTransaction, key, concat, u32le, u64le } from "./solana.mjs";
 
 const PKCS8_ED25519 = Buffer.from("302e020100300506032b657004220420", "hex");
 
@@ -58,11 +58,9 @@ export const COMPUTE_BUDGET = key("ComputeBudget111111111111111111111111111111")
  * `SetComputeUnitPrice(microLamports)`: the priority fee is units × price.
  */
 export function computeBudget(units, microLamports = 0) {
-  const limit = new Uint8Array(5);
-  limit[0] = 2;
-  new DataView(limit.buffer).setUint32(1, units, true);
+  const limit = concat(Uint8Array.of(2), u32le(units, "compute units"));
   const ixs = [{ programId: COMPUTE_BUDGET, accounts: [], data: limit }];
-  if (microLamports > 0) ixs.push({ programId: COMPUTE_BUDGET, accounts: [], data: concat(Uint8Array.of(3), u64le(microLamports)) });
+  if (microLamports > 0) ixs.push({ programId: COMPUTE_BUDGET, accounts: [], data: concat(Uint8Array.of(3), u64le(microLamports, "priority price")) });
   return ixs;
 }
 

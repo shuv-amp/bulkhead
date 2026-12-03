@@ -16,7 +16,7 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { Rpc, key, findPda, concat, u64le, IDS, b58encode, compileMessage, serializeTransaction } from "../lib/solana.mjs";
+import { Rpc, key, findPda, concat, u32le, u64le, IDS, b58encode, compileMessage, serializeTransaction } from "../lib/solana.mjs";
 import { Keypair, send } from "../lib/signer.mjs";
 
 const CHUNK = 950; // bytes per Write: fits a 1,232-byte legacy transaction with room to spare
@@ -24,11 +24,6 @@ const BUFFER_HEADER = 37; // tag u32 + Option<authority>
 const PROGRAM_SIZE = 36; // tag u32 + programdata address
 const PROGRAMDATA_HEADER = 45; // tag u32 + slot u64 + Option<authority>
 
-const u32le = (v) => {
-  const b = new Uint8Array(4);
-  new DataView(b.buffer).setUint32(0, v, true);
-  return b;
-};
 const w = (pubkey) => ({ pubkey: key(pubkey), writable: true });
 const r = (pubkey) => ({ pubkey: key(pubkey) });
 const s = (pubkey, writable = false) => ({ pubkey: key(pubkey), signer: true, writable });

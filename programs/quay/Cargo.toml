@@ -1,0 +1,30 @@
+[package]
+name = "bulkhead-quay"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Quay: a small margin venue whose custody is a Bulkhead Vault (or, for comparison, its own token account)."
+publish = false
+# The Vault program id is baked in exactly as Harbor's is.
+build = "../harbor/build.rs"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[features]
+# Leave out the program entrypoint: for host crates (tests) that link this one
+# as a library to decode its accounts.
+no-entrypoint = []
+
+[dependencies]
+# Only for `bulkhead_core::floor`'s loader-v3 account parsers, which `init`
+# uses to find the program's upgrade authority, as the Vault does.
+bulkhead-core = { path = "../../crates/bulkhead-core" }
+pinocchio = { version = "=0.11.2", default-features = false, features = ["cpi", "copy", "sha2"] }
+
+# Off-chain builds (tests, clippy) derive PDAs without the on-chain syscall.
+[target.'cfg(not(target_os = "solana"))'.dependencies]
+solana-address = { version = "2", features = ["curve25519"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }

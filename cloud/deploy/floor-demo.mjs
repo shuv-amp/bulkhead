@@ -26,7 +26,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { Rpc, key, b58encode, IDS, decodeFloor } from "../lib/solana.mjs";
+import { Rpc, key, b58encode, IDS, decodeFloor, concat, u32le, u64le } from "../lib/solana.mjs";
 import { FloorClient } from "../lib/bulkhead.mjs";
 import { Keypair, send } from "../lib/signer.mjs";
 import { errorName } from "./errors.mjs";
@@ -53,10 +53,7 @@ const say = (s) => console.log(s);
 let failures = 0;
 
 async function fund(to, lamports) {
-  const data = new Uint8Array(12);
-  const v = new DataView(data.buffer);
-  v.setUint32(0, 2, true);
-  v.setBigUint64(4, BigInt(lamports), true);
+  const data = concat(u32le(2), u64le(lamports, "lamports")); // system Transfer
   await send(rpc, team, [{ programId: IDS.system, accounts: [{ pubkey: team.publicKey, signer: true, writable: true }, { pubkey: key(to), writable: true }], data }]);
 }
 
