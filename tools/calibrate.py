@@ -517,6 +517,7 @@ def run(recs: list, limits: dict, report_from: int, optimistic: bool, unknown: s
     s = collections.Counter()
     events, delays, refused = [], [], collections.Counter()
     by_owner, queued_owners = collections.Counter(), set()
+    days = {}  # UTC day number -> that day's reported flows (`day_record`)
     for r in recs:
         t, parts = r.get("time"), flows(r)
         if not parts:
@@ -527,6 +528,7 @@ def run(recs: list, limits: dict, report_from: int, optimistic: bool, unknown: s
         reported = t >= report_from
         balance = r["pre"]
         tx_unbacked = 0
+        day = days.setdefault(t // 86_400, day_record(t // 86_400)) if reported else None
         for kind, owner, amount in parts:
             base = bal.touch(balance, t)
             if kind == "in":
@@ -535,6 +537,7 @@ def run(recs: list, limits: dict, report_from: int, optimistic: bool, unknown: s
                 balance += amount
                 if reported:
                     s["v_in"] += amount
+                    day["v_in"] += amount
                     if owner is None:
                         s["n_in_unattributed"], s["v_in_unattributed"] = s["n_in_unattributed"] + 1, s["v_in_unattributed"] + amount
                 continue
@@ -554,6 +557,9 @@ def run(recs: list, limits: dict, report_from: int, optimistic: bool, unknown: s
             s["v_out"] += amount
             s["v_backed"] += backed
             s["v_unbacked"] += unbacked
+            day["v_out"] += amount
+            day["v_backed"] += backed
+            day["v_unbacked"] += unbacked
             if owner is None:
                 s["n_out_unattributed"], s["v_out_unattributed"] = s["n_out_unattributed"] + 1, s["v_out_unattributed"] + amount
             tx_unbacked += unbacked
@@ -561,6 +567,7 @@ def run(recs: list, limits: dict, report_from: int, optimistic: bool, unknown: s
                 continue
             by_owner[owner] += unbacked
             events.append((t, unbacked, base))
+            day["unbacked_req"] += 1
             lim.c1 = ref.capacity_from_ref(base, limits["short_bps"], 0, limits["short_cap"])
             lim.c2 = ref.capacity_from_ref(base, limits["long_bps"], 0, limits["long_cap"])
             out = lim.request(t * 1000, unbacked, 0)
@@ -570,17 +577,36 @@ def run(recs: list, limits: dict, report_from: int, optimistic: bool, unknown: s
                 s["queued"] += 1
                 delays.append(out[1] - t * 1000)
                 queued_owners.add(owner)
+                day["queued"].append({"t": t, "amount": unbacked, "delay_s": (out[1] - t * 1000) / 1000, "sig": r["sig"]})
             else:
                 refused[out[1]] += 1
+                day["refused"] += 1
         if reported:
             if parts[0][0] == "in":
                 s["n_in"] += 1
+                day["n_in"] += 1
             else:
                 s["n_out"] += 1
                 s["n_out_fully_backed"] += tx_unbacked == 0
+                day["n_out"] += 1
     s["unbacked_req"] = len(events)
     s["queued_owners"] = len(queued_owners)
-    return {"s": s, "events": events, "delays": sorted(delays), "refused": refused, "by_owner": by_owner}
+    return {"s": s, "events": events, "delays": sorted(delays), "refused": refused, "by_owner": by_owner, "days": days}
+
+
+def day_record(n: int) -> dict:
+    """One UTC day of the report: transactions in and out, the volumes (out:
+    backed and unbacked), the unbacked payouts and the queued ones, each with
+    its time, amount, delay and transaction."""
+    date = datetime.datetime.fromtimestamp(n * 86_400, datetime.timezone.utc).strftime("%Y-%m-%d")
+    return {"date": date, "n_in": 0, "v_in": 0, "n_out": 0, "v_out": 0, "v_backed": 0, "v_unbacked": 0,
+            "unbacked_req": 0, "queued": [], "refused": 0}
+
+
+def day_series(days: dict, report_from: int, last: int) -> list:
+    """Every UTC day from the report's first to the cache's last, in order; a
+    day with no flow is all zeros."""
+    return [days.get(n) or day_record(n) for n in range(report_from // 86_400, last // 86_400 + 1)]
 
 
 def window_max(events: list, window_s: int):
@@ -694,6 +720,7 @@ def replay(header: dict, entries: list, limits: dict, warmup_days=None) -> dict:
             "unbacked_owners": len(to_owner),
             "unbacked_to_pda": off_curve,
             "top_unbacked": [[o, v] for o, v in res["by_owner"].most_common(5)],
+            "days": day_series(res["days"], report_from, last),
         }
     return out
 
@@ -1158,6 +1185,30 @@ def self_test_replay() -> list:
             or window_max([(0, 5, 100), (10, 5, 50)], 3_600)[:3] != (Fraction(10, 50), 10, 50) \
             or window_max([(0, 30, 1_000), (7_200, 20, 100)], 3_600)[:2] != (Fraction(1, 5), 20):
         failed.append(("window", window_max(ev, 3_600), window_max(ev[1:], 3_600)))
+    # The daily series (UTC days): worked by hand from the scenario above. Day 3's
+    # later records fall after midnight (T0 is 22:30 UTC), so they are a day of
+    # their own; the days between are zeros.
+    #             n_in  v_in     n_out v_out    v_backed v_unbacked req queued amounts
+    want_days = [(1, 200_000, 5, 331_000, 303_000, 28_000, 4, [15_000, 2_000, 1_000]),
+                 (0, 0, 0, 0, 0, 0, 0, []),
+                 (0, 0, 6, 94_000, 1_000, 93_000, 6, [8_000, 8_000, 60_000, 1_000]),
+                 (0, 0, 0, 0, 0, 0, 0, []),
+                 (1, 500_000, 0, 0, 0, 0, 0, []),
+                 (1, 30_000, 3, 550_000, 530_000, 20_000, 1, [20_000]),
+                 (1, 300_000, 0, 0, 0, 0, 0, []),
+                 (1, 300_000, 3, 620_000, 600_000, 20_000, 1, [20_000])]
+    got_days = [(d["n_in"], d["v_in"], d["n_out"], d["v_out"], d["v_backed"], d["v_unbacked"], d["unbacked_req"],
+                 [q["amount"] for q in d["queued"]]) for d in a["days"]]
+    if got_days != want_days or a["days"][0]["date"] != "2023-11-16" or len({d["date"] for d in a["days"]}) != 8:
+        failed.append(("days", got_days, [d["date"] for d in a["days"]]))
+    if [q["delay_s"] for q in a["days"][2]["queued"]] != [21_600.0, 21_600.0, 101_945.189, 100_571.994]:
+        failed.append(("day delays", a["days"][2]["queued"]))
+    # In both bounds the days add up to the totals.
+    for name, got in (("unknown_unbacked", a), ("unknown_backed", b)):
+        sums = {k: sum(d[k] for d in got["days"]) for k in ("n_in", "v_in", "n_out", "v_out", "v_backed", "v_unbacked", "unbacked_req")}
+        sums["queued"] = sum(len(d["queued"]) for d in got["days"])
+        if any(sums[k] != got[k] for k in sums):
+            failed.append(("days sum", name, sums))
     # The text report names the assumptions and both bounds.
     text = render(r)
     for must in ("unknown owners unbacked", "unknown owners backed", "assumptions", "1651 / 1798", "28.32 h"):
@@ -1167,7 +1218,7 @@ def self_test_replay() -> list:
         print(f"self-test OK: replay: {len(recs)} transactions over 9 days (own-deposit exits, profit under and over "
               "the burst, a burst that queues, a multi-counterparty payout, payouts with no counterparty, a whale "
               "the reference ignores, a deposit the low-water balance ignores, an out-of-order cache), both bounds, "
-              "the windows and the suggested limits")
+              "the windows, the suggested limits and the daily series")
     return failed
 
 

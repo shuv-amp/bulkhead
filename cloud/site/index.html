@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#F3EDE2">
+<meta name="color-scheme" content="light">
+<meta name="quay-api" content="/api">
+<meta name="description" content="Quay is an exchange for perps and yes/no markets on Solana devnet whose money sits behind Bulkhead. Hold a key and rob it.">
+<title>Quay · Bulkhead</title>
+<link rel="preload" href="fonts/Fraunces-Roman.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/Fraunces-Italic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/Hanken-400Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<script>document.documentElement.classList.add("js")</script>
+<header class="top">
+  <a class="mark" href="./" data-page>
+    <svg viewBox="0 0 30 22" aria-hidden="true"><path d="M0 2h30c-1.400 7.500-4.600 18-9 18H5.500C2.400 20 0 17.600 0 14.500z" fill="#1C1A17"/><rect x="4" y="5.500" width="5" height="11" rx="1" fill="#F3EDE2"/><rect x="10.500" y="5.500" width="5" height="11" rx="1" fill="#C9441C"/><path d="M17 5.500h7.600c-.9 4-2.300 8.400-4.100 11H17z" fill="#F3EDE2"/></svg>
+    Bulkhead
+  </a>
+  <nav aria-label="Site">
+    <a href="trade.html" data-page>Trade on it</a>
+    <a href="#rules">How it holds</a>
+    <span class="live" id="live-note"><i></i><span>Reading the chain</span></span>
+  </nav>
+</header>
+
+<main>
+<section class="hero" id="instrument" aria-labelledby="h1">
+  <h1 id="h1"><span class="part">Steal the keys.</span> <em class="part">You get 2%.</em></h1>
+  <p class="sub">Quay is an exchange for perps and yes/no markets. Its money sits behind Bulkhead, so a stolen key floods one compartment and the rest stays dry.</p>
+
+  <div class="stage">
+    <div class="keys" id="keys" role="group" aria-label="Three stolen keys"></div>
+    <p class="hold" id="hold" aria-live="polite"></p>
+    <div class="berths">
+      <div class="berth berth--plain">
+        <div class="berth__label"><b>An ordinary exchange</b><span>&nbsp;</span></div>
+        <div class="ship"><svg id="plain" viewBox="0 0 640 150" role="img" aria-label="An ordinary exchange: one hold"></svg></div>
+        <div class="verdict" id="v-plain" aria-live="polite"></div>
+        <div class="sea"></div><div class="veil"></div>
+      </div>
+      <div class="berth berth--bulkhead">
+        <div class="berth__label"><b>The same exchange on Bulkhead</b><span>&nbsp;</span></div>
+        <div class="ship"><svg id="bulk" viewBox="0 0 640 150" role="img" aria-label="The same exchange on Bulkhead: fifty compartments, two per cent each"></svg></div>
+        <div class="verdict" id="v-bulkhead" aria-live="polite"></div>
+        <div class="sea"></div><div class="veil"></div>
+      </div>
+    </div>
+  </div>
+</section>
+<section class="band" id="yours" aria-labelledby="yours-h">
+  <div class="two">
+    <div>
+      <h2 id="yours-h">What you put in is <em class="yours">yours.</em></h2>
+      <p class="lede">Your own deposit never waits and is never frozen, even while the exchange is. Only money that isn't yours to begin with is slowed: profit, winnings, an admin's payout.</p>
+      <div class="acts"><a class="btn" href="trade.html?venue=bulkhead" data-page>Trade on it</a><span class="quiet">A wallet, or a throwaway key made in your browser. Test money.</span></div>
+    </div>
+    <div class="slip" id="slip" aria-live="polite">
+      <div class="slip__state" id="slip-state"><i></i><span>Reading the exchange</span></div>
+      <div class="slip__ask" id="slip-ask">—</div>
+      <div id="slip-lanes"></div>
+      <a class="btn" id="slip-go" href="trade.html?venue=bulkhead" data-page>Withdraw</a>
+      <p class="slip__note" id="slip-note" style="margin-top:12px"></p>
+    </div>
+  </div>
+</section>
+
+<section class="band band--sunk" id="flows" aria-labelledby="flows-h">
+  <div class="two">
+    <div>
+      <h2 id="flows-h"><span id="flows-days">380</span> days of a real exchange. <em id="flows-waited">—</em></h2>
+      <p class="lede" id="flows-lede">—</p>
+      <p class="lede" id="flows-lede2" style="margin-top:14px">—</p>
+    </div>
+    <div>
+      <div class="days" id="days" role="group" aria-label="One dot a day"></div>
+      <p class="days__note" id="days-note">—</p>
+    </div>
+  </div>
+</section>
+
+<section class="band band--sea" id="rules" aria-labelledby="rules-h">
+  <div class="wrap"><h2 id="rules-h">Three numbers hold it. <em>No key moves them quickly.</em></h2></div>
+  <div class="rules">
+    <div class="rule"><b id="rule-rate">2% an hour, 5% a day</b><p>The most that can leave of money that isn't the asker's own. Whatever key asks.</p></div>
+    <div class="rule"><b id="rule-queue">6 hours in public</b><p>Anything above that waits in a queue anyone can read and the guardians can cancel.</p></div>
+    <div class="rule"><b id="rule-loosen">72 hours to loosen</b><p>Raising a limit takes three days, in the open. The program refuses a shorter wait: 72 hours is its minimum.</p></div>
+    <p class="days__note" id="rules-source" style="color:var(--sea-ink-2)"></p>
+    <div class="more"><a href="https://github.com/shuv-amp/bulkhead/blob/main/docs/03-MECHANISM.md">How it works</a><a href="https://github.com/shuv-amp/bulkhead/blob/main/docs/09-VERIFICATION.md">The findings against our own work</a><a href="https://github.com/shuv-amp/bulkhead">The code</a><a href="../status/" id="status-link2">The live vault</a></div>
+  </div>
+</section>
+</main>
+<footer class="foot">
+  <span>Devnet. Test tokens. Not audited.</span>
+  <nav aria-label="Sources">
+    <a href="https://github.com/shuv-amp/bulkhead">The code</a>
+    <a href="https://github.com/shuv-amp/bulkhead/blob/main/docs/19-QUAY.md">docs/19-QUAY.md</a>
+    <a href="../status/" id="status-link">The live vault</a>
+  </nav>
+</footer>
+<script type="module" src="index.mjs"></script>
+</body>
+</html>

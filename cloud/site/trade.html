@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#F3EDE2">
+<meta name="color-scheme" content="light">
+<meta name="quay-api" content="/api">
+<meta name="description" content="Trade perps and a yes/no market on Quay with test money, then take your deposit out.">
+<title>Trade on Quay · Bulkhead</title>
+<link rel="preload" href="fonts/Fraunces-Roman.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/Hanken-400Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+</head>
+<body class="trade">
+<header class="top">
+  <a class="mark" href="./" data-page>
+    <svg viewBox="0 0 30 22" aria-hidden="true"><path d="M0 2h30c-1.400 7.500-4.600 18-9 18H5.500C2.400 20 0 17.600 0 14.500z" fill="#1C1A17"/><rect x="4" y="5.500" width="5" height="11" rx="1" fill="#F3EDE2"/><rect x="10.500" y="5.500" width="5" height="11" rx="1" fill="#C9441C"/><path d="M17 5.500h7.600c-.9 4-2.300 8.400-4.100 11H17z" fill="#F3EDE2"/></svg>
+    Bulkhead
+  </a>
+  <nav aria-label="Site">
+    <a href="./" data-page>Steal the keys</a>
+    <span class="live" id="source"><i></i><span>Reading the chain</span></span>
+  </nav>
+</header>
+
+<main class="desk">
+  <h1 class="desk__title">Trade on it. <em>Your deposit stays yours.</em></h1>
+
+  <fieldset class="ships" id="venue-choice">
+    <legend class="sr">Which exchange</legend>
+    <label class="shipchoice"><input type="radio" name="venue" value="bulkhead" checked><svg id="ship-bulk" viewBox="-4 -12 648 166" aria-hidden="true"></svg><span><b>On Bulkhead</b><small>Fifty compartments</small></span></label>
+    <label class="shipchoice"><input type="radio" name="venue" value="plain"><svg id="ship-plain" viewBox="-4 -12 648 166" aria-hidden="true"></svg><span><b>Ordinary</b><small>One hold</small></span></label>
+  </fieldset>
+  <p class="desk__note" id="venue-note"></p>
+
+  <div class="desk__cols">
+    <section class="slip account" aria-labelledby="acct-h">
+      <p class="slip__label" id="acct-h">Your account on <span id="acct-venue">the exchange</span></p>
+      <p class="figure" id="a-figure" aria-live="polite">—</p>
+      <div id="a-lanes"></div>
+      <dl class="facts" aria-live="polite">
+        <div><dt>Collateral</dt><dd id="a-collateral">—</dd></div>
+        <div><dt>Equity at the markets' prices</dt><dd id="a-equity">—</dd></div>
+        <div><dt>Margin held by open positions</dt><dd id="a-required">—</dd></div>
+        <div><dt>Free to withdraw</dt><dd id="a-free">—</dd></div>
+      </dl>
+    </section>
+
+    <div class="actions-col">
+      <section class="slip" aria-labelledby="pos-h" id="pos-slip">
+        <h2 class="slip__title" id="pos-h">Your positions</h2>
+        <div class="positions">
+        <table aria-label="Open positions">
+          <thead><tr><th scope="col">Market</th><th scope="col">Side</th><th scope="col" class="r">Size</th><th scope="col" class="r">Entry</th><th scope="col" class="r">Now</th><th scope="col" class="r">Profit</th><th scope="col" class="r">Liquidation</th><th scope="col"><span class="sr">Action</span></th></tr></thead>
+          <tbody id="positions" aria-live="polite"><tr><td colspan="8">No key yet.</td></tr></tbody>
+        </table>
+        </div>
+      </section>
+      <section class="slip" aria-labelledby="key-h" id="key-panel">
+        <h2 class="slip__title" id="key-h">A key</h2>
+        <div id="key-none">
+          <p class="slip__text">A key made in this tab, for devnet only; it is gone when you close it. Or a wallet.</p>
+          <div class="row"><button type="button" class="btn" id="make-key">Make a key in this tab</button><span id="wallets" class="wallets" aria-live="polite"></span></div>
+          <p class="slip__note" id="wallet-note">Looking for a wallet in this browser…</p>
+        </div>
+        <div id="key-some" hidden>
+          <dl class="facts">
+            <div><dt id="key-kind">Key</dt><dd id="key-address">—</dd></div>
+            <div><dt>SOL, for fees</dt><dd id="key-sol" aria-live="polite">—</dd></div>
+            <div><dt>Test USDC in your wallet</dt><dd id="key-usdc" aria-live="polite">—</dd></div>
+          </dl>
+          <div class="row"><button type="button" class="btn" id="faucet">Get test USDC</button><button type="button" class="ghost" id="forget">Forget this key</button></div>
+          <p class="slip__note" id="faucet-out" aria-live="polite"></p>
+        </div>
+      </section>
+
+      <form class="slip" id="f-deposit" novalidate aria-labelledby="dep-h">
+        <h2 class="slip__title" id="dep-h">Deposit</h2>
+        <label class="field" for="d-amount"><span>Amount, USDC</span><input id="d-amount" name="amount" inputmode="decimal" autocomplete="off" placeholder="1000"></label>
+        <p class="slip__note" id="d-hint">From your wallet into the exchange. It is yours: it leaves whenever you ask.</p>
+        <button type="submit" class="btn">Review the deposit</button>
+      </form>
+
+      <form class="slip" id="f-perp" novalidate aria-labelledby="perp-h">
+        <h2 class="slip__title" id="perp-h">SOL, long or short</h2>
+        <fieldset class="seg"><legend class="sr">Side</legend><label><input type="radio" name="side" value="long" checked><span>Long</span></label><label><input type="radio" name="side" value="short"><span>Short</span></label></fieldset>
+        <label class="field" for="p-size"><span>Size, SOL</span><input id="p-size" name="size" inputmode="decimal" autocomplete="off" placeholder="10"></label>
+        <ul class="facts quote" id="p-quote" aria-live="polite"></ul>
+        <button type="submit" class="btn">Review the trade</button>
+      </form>
+
+      <form class="slip" id="f-event" novalidate aria-labelledby="e-title">
+        <h2 class="slip__title" id="e-title">Yes or no</h2>
+        <fieldset class="seg"><legend class="sr">Buy</legend><label><input type="radio" name="side" value="yes" checked><span>Yes</span></label><label><input type="radio" name="side" value="no"><span>No</span></label></fieldset>
+        <label class="field" for="e-spend"><span>Spend, USDC</span><input id="e-spend" name="spend" inputmode="decimal" autocomplete="off" placeholder="100"></label>
+        <ul class="facts quote" id="e-quote" aria-live="polite"></ul>
+        <button type="submit" class="btn">Review the purchase</button>
+      </form>
+
+      <form class="slip" id="f-withdraw" novalidate aria-labelledby="w-h">
+        <h2 class="slip__title" id="w-h">Withdraw</h2>
+        <label class="field" for="w-amount"><span>Amount, USDC</span><span class="inline"><input id="w-amount" name="amount" inputmode="decimal" autocomplete="off" placeholder="1000"><button type="button" class="ghost" id="w-max">All I can</button></span></label>
+        <p class="slip__note">Before you sign, the program is asked what it would pay now: your own deposit at once; profit within 2% an hour, or in the public queue.</p>
+        <button type="submit" class="btn">Review the withdrawal</button>
+        <div id="w-result" aria-live="polite"></div>
+      </form>
+
+      <section class="log" aria-labelledby="log-h">
+        <h2 class="slip__label" id="log-h">Your transactions</h2>
+        <ol id="log" aria-live="polite"><li class="muted">None yet.</li></ol>
+      </section>
+    </div>
+  </div>
+</main>
+
+<dialog id="confirm" aria-labelledby="c-title" class="slip">
+  <h2 class="slip__title" id="c-title">Before you sign</h2>
+  <div id="c-body"></div>
+  <div id="c-status" aria-live="assertive"></div>
+  <div class="row"><button type="button" class="btn" id="c-sign">Sign and send</button><button type="button" class="ghost" id="c-cancel">Cancel</button></div>
+</dialog>
+<footer class="foot">
+  <span>Devnet. Test tokens. Not audited.</span>
+  <nav aria-label="Sources">
+    <a href="https://github.com/shuv-amp/bulkhead">The code</a>
+    <a href="https://github.com/shuv-amp/bulkhead/blob/main/docs/19-QUAY.md">docs/19-QUAY.md</a>
+    <a href="../status/" id="status-link">The live vault</a>
+  </nav>
+</footer>
+<script type="module" src="trade.mjs"></script>
+</body>
+</html>
