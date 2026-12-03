@@ -2,7 +2,7 @@
 // Pyth price feed account. The Pyth parser (a port of the Vault's), the
 // rule, its config, its reads, and that a read that hangs or fails costs the
 // guardian's other rules nothing.
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,6 +21,14 @@ import { PriceSampler, bounded, priceWatchReads } from "../guardian/pricewatch.m
 import { alertFor, actionLine } from "../guardian/alert.mjs";
 import { stateJson, restoreState } from "../guardian/statefile.mjs";
 import { accountInfo, clockBytes, protocolBytes, rpcServer } from "./chain-fixtures.mjs";
+
+// The sampler's timers are unref'd by design, so a test that waits on one
+// alone leaves nothing holding the event loop. Node 20 and 22 then cancel it
+// and every test after it ("Promise resolution is still pending but the event
+// loop has already resolved"); Node 24 and later wait. The file holds the loop
+// itself until its tests are done.
+const hold = setInterval(() => {}, 1_000);
+after(() => clearInterval(hold));
 
 const k = (n) => b58encode(new Uint8Array(32).fill(n));
 const QUAY = k(201);
@@ -124,7 +132,7 @@ test("the parser refuses what pyth.rs refuses: short data, another discriminator
   assert.match(readPriceUpdate(undefined).problem, /too short/);
 });
 
-test("the port agrees with the fuzz target's own reference on every input of its corpus", () => {
+test("the port agrees with the fuzz target's own reference on every seed committed for it", () => {
   // fuzz/fuzz_targets/price_update.rs: the first byte's low bit says whether
   // the discriminator is written over the rest, which is the account data.
   const DISC = [34, 241, 35, 99, 157, 126, 244, 205];
@@ -133,9 +141,11 @@ test("the port agrees with the fuzz target's own reference on every input of its
     const m = new DataView(d.buffer, d.byteOffset + 41);
     return { feedId: Buffer.from(d.subarray(41, 73)).toString("hex"), price: m.getBigInt64(32, true), conf: m.getBigUint64(40, true), expo: m.getInt32(48, true), publishTime: m.getBigInt64(52, true), emaPrice: m.getBigInt64(68, true) };
   };
-  const dir = new URL("../../fuzz/corpus/price_update/", import.meta.url);
+  // fuzz/seeds is committed; fuzz/corpus is not, and a test that reads it
+  // passes only where the fuzzer has run.
+  const dir = new URL("../../fuzz/seeds/price_update/", import.meta.url);
   const files = readdirSync(dir);
-  assert.ok(files.length >= 40, `${files.length} corpus inputs`);
+  assert.ok(files.length >= 40, `${files.length} seeds`);
   let parsed = 0;
   for (const f of files) {
     const data = Uint8Array.from(readFileSync(new URL(f, dir)));
