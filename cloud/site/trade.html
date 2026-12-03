@@ -117,7 +117,7 @@
 
         <form id="f-withdraw" role="tabpanel" aria-labelledby="tab-withdraw" novalidate hidden>
           <label class="field" for="w-amount"><span>Amount, USDC</span><span class="inline"><input id="w-amount" name="amount" inputmode="decimal" autocomplete="off" placeholder="1000"><button type="button" class="ghost" id="w-max">All I can</button></span></label>
-          <p class="slip__note">Before you sign, the program is asked what it would pay now: your own deposit at once; profit within 2% an hour, or in the public queue.</p>
+          <p class="slip__note">Before you sign, the program is asked what it would pay now: your own deposit at once; profit within the vault's limit, or in the public queue.</p>
           <button type="submit" class="btn" data-label="Review the withdrawal">Review the withdrawal</button>
           <div id="w-result" aria-live="polite"></div>
         </form>
