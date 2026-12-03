@@ -1,17 +1,99 @@
 <img alt="Bulkhead. Steal the keys: you get 2%. Two ships on one sea after the same stolen admin key, drawn from a recorded run. An ordinary exchange lost 1,005,000 USDC, all of it, and is sinking. The same exchange on Bulkhead lost 20,000 USDC: one compartment of fifty is flooded and 49 are dry." src="docs/assets/header.png" width="100%">
 
-Bulkhead is a Solana program that owns a protocol's token accounts and rate-limits every payout from inside the transaction that makes it. A stolen admin key, a buggy payout path or malicious new code can still order a drain; Bulkhead decides how fast it is paid.
+<sub>A recorded run of the demo (<code>cloud/site/trace.json</code>, 3 Dec 2026): the same stolen admin key against two copies of one exchange. The other two keys are <a href="#three-keys-against-an-exchange">below</a>.</sub>
 
-Depositors take back their own deposits at once. Of everything else, 2% of the vault can leave at once, and the limits refill at 2% an hour and 5% a day; what is above them waits at least six hours in public, where any guardian can cancel it.
+**A circuit breaker that a protocol's own admin key cannot turn off.**
+
+Bulkhead is a Solana program that owns a protocol's token accounts and rate-limits every payout from inside the transaction that makes it. A stolen admin key, a buggy payout path or malicious new code can still order a drain. Bulkhead decides how fast it is paid.
+
+Depositors take back their own deposits at once. Of everything else, 2% of the vault can leave at once, and the limits refill at 2% an hour and 5% a day. What is above them waits at least six hours in public, where any guardian can cancel it.
 
 [How it works](#how-it-works) · [Verify it](#verify-it-yourself) · [Devnet](#live-on-devnet) · [FAQ](docs/FAQ.md) · [Documentation](#documentation) · [![CI](https://github.com/shuv-amp/bulkhead/actions/workflows/ci.yml/badge.svg)](https://github.com/shuv-amp/bulkhead/actions/workflows/ci.yml)
 
 > [!WARNING]
-> Not audited, and not for real funds. Bulkhead runs on devnet with test tokens. Until an audit its upgrade key is a disclosed team key; after one it is burned. Two internal reviews run the way audits are run, by AI agents, are in [16](docs/16-AUDIT-REPORT.md) and [17](docs/17-EXTERNAL-REVIEW.md); neither is an audit ([SECURITY.md](SECURITY.md)). It suits launches that route custody through it today; lending integrations wait for the decisions in [16 §4](docs/16-AUDIT-REPORT.md#4-decisions-for-the-team-before-a-lending-integration).
+> Not audited, and not for real funds. Bulkhead runs on devnet with test tokens, and until an audit its upgrade key is a disclosed team key. The two internal reviews by AI agents, [16](docs/16-AUDIT-REPORT.md) and [17](docs/17-EXTERNAL-REVIEW.md), are not audits; see [SECURITY.md](SECURITY.md).
 
-## Three stolen keys, two exchanges
+## Why it exists
 
-Quay (`programs/quay`) is a small margin venue, perpetuals and yes/no markets against a house pool, built as the second reference integration. The same binary runs with Bulkhead custody and with plain custody, a token account the venue owns; the plain venue's own withdrawal budget is 2% of the pool an hour. One thief per key, 1,000,000 USDC in the pool, an honest trader with 50,000, on the real runtime (`programs/tests/tests/quay.rs`):
+Drift had withdrawal limits when it was drained on 1 April 2026. The attacker held admin power and raised them. Drift had removed its own timelock five days earlier.
+
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/drift-dark.png">
+  <img alt="Bar chart, modeled. Drift lost $285M, 52% of an assumed $550M vault, in about twelve minutes on 1 April 2026. The same theft behind Bulkhead: $11.4M (2.1% of the vault) if a guardian freezes at 2 minutes, $22M (4.0%) if nobody acts for an hour, $55M (10.0%) if nobody acts for a day, and half the vault, $275M, only if nobody acts for 9 days. Modeled with reference/drift_model.py from Chainalysis's per-asset amounts; the 2-minute freeze is an assumption." src="docs/assets/drift-light.png" width="100%">
+</picture></p>
+
+Drift is not an outlier. 37 of 54 multisigs governing solgov-tracked Solana protocols have no timelock ([our census](evidence/solgov_census.py), snapshot of 26 Sep 2026). In 183 DeFi hacks, 1 of 87 protocols with a pause used it within the first hour, and 44% of the attacks were a single transaction (Zhou et al., IEEE S&P 2023, mostly Ethereum and BSC). A timelock is a setting its admin can remove, and a stop button acts after the transaction that did the damage. Only a limit enforced inside every payout bounds an attack that is one transaction.
+
+## How it works
+
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/arch-dark.png">
+  <img alt="Diagram. A depositor puts tokens into the Vault, which owns the token accounts; the protocol's admin key orders payouts. Three ways out: your own deposit is paid at once; payouts within the limits, which refill at 2% an hour and 5% a day, are paid; above that they wait at least six hours in public, where a guardian can cancel them. Guardians can freeze, cancel and veto, and can never pay. Floor holds the protocol's upgrade key, and new code waits 72 hours." src="docs/assets/arch-light.png" width="100%">
+</picture></p>
+
+On Solana the one control an admin or upgrade key cannot get around is ownership of the token account. Bulkhead becomes that owner.
+
+1. Your own deposit is never held: taking it back is never throttled, frozen or priced.
+2. Everything else is rate-limited, and what is above the limits waits at least six hours in a public queue that any guardian can cancel.
+3. Tightening a limit is instant. Loosening one waits 72 hours, a constant no admin can lower, and any guardian can veto it.
+4. Guardians can freeze, cancel, veto and stop. None can move a token.
+5. Floor holds the protocol program's upgrade key. New code waits 72 hours in public, one guardian can stop the program, and a quorum restores it byte for byte.
+
+<details>
+<summary>What the limits mean exactly</summary>
+
+<br>
+
+The percentages apply to the least of the live balance, its 24-hour average and its lowest balance of the last 30 to 60 minutes. A deposit made just before an attack buys almost nothing, capital held for one transaction (a flash loan) buys nothing, and money that has left stops counting at once.
+
+Each rate refills a bucket of its own size. So of the payouts asked for from any moment on, at most 4% of the vault is paid within the hour and 10% within the day.
+
+The limits count payouts when they are asked for, not when they land. Queued payouts can come due together, so this is no cap on what leaves in a given clock hour: at the defaults one request can be 40% of the vault, due 7 days later, and tickets asked for over several days can settle in the same moment. What every such payout gets is at least six hours in public, in which any guardian can cancel it ([finding 102](docs/09-VERIFICATION.md#4-what-this-process-found-every-item-fixed-or-stated)).
+
+</details>
+
+### What it does not stop
+
+- Outflow within the limits when nobody responds: up to 10% of the vault asked for and paid within a day, plus queued payouts once they are due ([03 §2.6](docs/03-MECHANISM.md#26-what-g1-does-not-say)).
+- A drain through the existing code's own admin instructions, if only Floor is in place. That is how Drift was drained, and only the Vault bounds it ([06 §2](docs/06-FLOOR.md#2-floor-versus-a-bare-abort-binary)).
+- Capital an attacker parks in the vault first, unless absolute caps in tokens are set: it widens the base the limits are measured against ([15](docs/15-ADVERSARIAL-REVIEW.md)).
+- A loan against allowlisted, Pyth-priced collateral, which haircuts and Pyth bound instead of the limiter. A guardian's freeze stops new ones ([threat model](docs/04-THREAT-MODEL.md), T5; [finding 90](docs/09-VERIFICATION.md#4-what-this-process-found-every-item-fixed-or-stated)).
+
+### Integrating
+
+A protocol replaces two token transfers with two CPIs, signed by its own PDA `["bulkhead-caller"]`, which only its program can sign for. The limits, the guardians and the queue are configuration.
+
+```rust
+// deposit: the user signs as the source authority; the vault credits what arrived
+invoke_signed(&deposit_ix, &accounts, &[Signer::from(&caller_seeds)])?;
+// release: Bulkhead pays now, queues the rest as a public ticket, or refuses
+invoke_signed(&release_ix, &accounts, &[Signer::from(&caller_seeds)])?;
+let outcome = get_return_data(); // backed | instant | queued | ticket_id | eta_s
+```
+
+Harbor (`programs/harbor`, 140 lines) is the demo protocol that does exactly this. The checklist and the calibration method are in [07](docs/07-INTEGRATION.md). `attest` gives any program the live worst case, so a router or curator can refuse a venue whose bound is too wide ([02 §5](docs/02-PRODUCT.md#5-the-worst-case-attestation)).
+
+A protocol names 4 to 8 guardian keys. Who they are, who pays and what a stolen guardian key can do are in the [FAQ](docs/FAQ.md). Today Bulkhead suits launches and relaunches that route custody through it. Lending integrations wait for the decisions in [16 §4](docs/16-AUDIT-REPORT.md#4-decisions-for-the-team-before-a-lending-integration).
+
+## What a stolen key gets
+
+### One key against a vault, measured
+
+Scenario S1, run end to end on a local validator.
+
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/attack-dark.png">
+  <img alt="Timeline of scenario S1, measured on a local validator on 17 Oct 2026. The admin key orders twelve payouts of 100,000 USDC over about 40 seconds. The first is paid. The guardian freezes the protocol 6.0 seconds after the first order; the other eleven were queued, and the guardian cancelled every one. Paid 100,000; cancelled 1,100,000; still in the vault 9,900,000." src="docs/assets/attack-light.png" width="100%">
+</picture></p>
+
+- One command reproduces it: `E2E=1 scripts/check-programs.sh`.
+- The burst is 2% of what the vault holds at each payout. After the first 100,000 less than 100,000 of it was left, so the second did not fit. An attacker who packs ten payouts sized to the burst into one transaction gets 199,000 inside it, and the rest waits in public ([S8](docs/08-SCENARIOS.md#s8-one-transaction-beats-any-stop-button)).
+- With three guardians the freeze came 5.4 to 5.6 s after the first payout with a healthy RPC, and 13 to 20 s with every RPC call delayed 1.5 s ([finding 82](docs/09-VERIFICATION.md#4-what-this-process-found-every-item-fixed-or-stated)).
+- Afterwards nothing was pending, and the status page's figures equalled the program's own `attest`. The same script ran on devnet on 1 Oct ([below](#live-on-devnet)).
+
+### Three keys against an exchange
+
+Quay (`programs/quay`) is a small margin venue: perpetuals and yes/no markets against a house pool. One binary runs with either custody, a Bulkhead vault or a plain token account the venue owns. The plain venue has its own withdrawal budget of 2% of the pool an hour. In the tests below each key has its own thief, the pool holds 1,000,000 USDC and an honest trader holds 50,000 (`programs/tests/tests/quay.rs`).
 
 | Stolen key | Plain custody | Bulkhead custody |
 |---|---|---|
@@ -19,70 +101,24 @@ Quay (`programs/quay`) is a small margin venue, perpetuals and yes/no markets ag
 | Admin: lifts the budget, pays itself | All 1,050,000, in one transaction | The lift changes nothing: 20,000 is paid, the rest refused or queued and cancelled |
 | Resolver: resolves its own bet, 190,000 of winnings | The budget's worth (measured on a validator) | Its stake at once; the 190,000 waits in public |
 
-Against the oracle and resolver keys the venue's own budget holds too, and the thief gets about the same either way. What differs is that the venue's admin can lift that budget at once, and it holds the honest trader's deposit as tightly as the thief's. The Vault's limit can't be lifted by the venue and never holds a depositor's own money: under Bulkhead the honest trader's 50,000 leaves at once, even during the freeze.
+Against the oracle and resolver keys the venue's own budget holds too, and the thief gets about the same either way. What differs is that the venue's admin can lift that budget at once, and that it holds the honest trader's deposit as tightly as the thief's. The Vault's limit can't be lifted by the venue and never holds a depositor's own money: under Bulkhead the honest trader's 50,000 leaves at once, even during the freeze.
 
-The same keys run on a local validator with the Cloud guardian (`cloud/e2e/quay.sh`, 148 checks), and both venues are [on devnet](#live-on-devnet). The demo site in `cloud/site/` plays these thefts against the demo service and runs locally with `node cloud/site/serve.mjs` ([19 §11](docs/19-QUAY.md#11-the-demo-service)). What Quay is not, and why a venue's books are not the Vault's ledger: [19](docs/19-QUAY.md).
+The header's figures come from another run of the admin key: the demo on a local validator, recorded in `cloud/site/trace.json` on 3 Dec 2026. There the honest trader holds 5,000, so the plain venue lost 1,005,000: its 1,000,000 pool and that deposit. In the table the honest trader holds 50,000, hence 1,050,000. The Bulkhead venue lost 20,000 in both.
 
-## Drift, modeled behind Bulkhead
-
-Drift had withdrawal limits when it was drained on 1 April 2026; the attacker, holding admin power, raised them, and Drift had removed its own timelock five days earlier. The figure puts the same theft, as a model, against Bulkhead's default limits.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/drift-dark.png">
-  <img alt="Bar chart, modeled. Drift lost $285M, 52% of an assumed $550M vault, in about twelve minutes on 1 April 2026. The same theft behind Bulkhead: $11.4M (2.1% of the vault) if a guardian freezes at 2 minutes, $22M (4.0%) if nobody acts for an hour, $55M (10.0%) if nobody acts for a day, and half the vault, $275M, only if nobody acts for 9 days. Modeled with reference/drift_model.py from Chainalysis's per-asset amounts; the 2-minute freeze is an assumption." src="docs/assets/drift-light.png" width="100%">
-</picture>
-
-## The attack, measured
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/attack-dark.png">
-  <img alt="Timeline of scenario S1, measured on a local validator on 17 Oct 2026. The admin key orders twelve payouts of 100,000 USDC over about 40 seconds. The first is paid. The guardian freezes the protocol 6.0 seconds after the first order; the other eleven were queued, and the guardian cancelled every one. Paid 100,000; cancelled 1,100,000; still in the vault 9,900,000." src="docs/assets/attack-light.png" width="100%">
-</picture>
-
-- One command reproduces it, `E2E=1 scripts/check-programs.sh`: a local validator, the programs, a 10,000,000 USDC vault, the Cloud guardian, and an attacker holding the demo protocol's admin key.
-- The burst is 2% of what the vault holds at each payout. After the first 100,000 less than 100,000 of it was left, so the second did not fit. An attacker who packs ten payouts sized to the burst into one transaction gets 199,000 inside it, and the rest waits in public ([S8](docs/08-SCENARIOS.md#s8-one-transaction-beats-any-stop-button)).
-- The guardian froze the protocol on its own and cancelled all 11 queued payouts. With three guardians it froze 5.4 to 5.6 s after the first payout with a healthy RPC, and 13 to 20 s with every RPC call delayed 1.5 s ([finding 82](docs/09-VERIFICATION.md#4-what-this-process-found-every-item-fixed-or-stated)).
-- Afterwards 9,900,000 USDC was still in the vault, nothing was pending, and the status page's figures equalled the program's own `attest`. The same script ran on devnet on 1 Oct ([below](#live-on-devnet)).
-
-## How it works
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/arch-dark.png">
-  <img alt="Diagram. A depositor puts tokens into the Vault, which owns the token accounts; the protocol's admin key orders payouts. Three ways out: your own deposit is paid at once; payouts within the limits, which refill at 2% an hour and 5% a day, are paid; above that they wait at least six hours in public, where a guardian can cancel them. Guardians can freeze, cancel and veto, and can never pay. Floor holds the protocol's upgrade key, and new code waits 72 hours." src="docs/assets/arch-light.png" width="100%">
-</picture>
-
-On Solana the one control an admin or upgrade key cannot get around is ownership of the token account, and Bulkhead becomes that owner.
-
-1. Your own deposit is never held: taking it back is never throttled, frozen or priced.
-2. Everything else is rate-limited, and what is above the limits waits at least six hours in a public queue that any guardian can cancel.
-3. Tightening a limit is instant; loosening one waits 72 hours, a constant no admin can lower, and any guardian can veto it.
-4. Guardians can freeze, cancel, veto and stop, and none can move a token.
-5. Floor holds the protocol program's upgrade key: new code waits 72 hours in public, one guardian can stop the program, and a quorum restores it byte for byte.
-
-<details>
-<summary>What "2% an hour" means exactly</summary>
-
-<br>
-
-The percentages apply to the least of the live balance, its 24-hour average and its lowest balance of the last 30 to 60 minutes. A deposit made just before an attack buys almost nothing, capital held for one transaction (a flash loan) buys nothing, and money that has left stops counting at once.
-
-Each rate refills a bucket of the same size, so of the payouts asked for from any moment on, at most 4% of the vault is paid within the hour and 10% within the day. Above that, payouts wait at least six hours in a public queue that guardians can freeze and cancel.
-
-The limits count payouts when they are asked for, not when they land. Queued payouts can come due together, so this is no cap on what leaves in a given clock hour: at the defaults one request can be 40% of the vault, due 7 days later, and tickets asked for over several days can settle in the same moment. What every such payout gets is at least six hours in public, in which any guardian can cancel it ([finding 102](docs/09-VERIFICATION.md#4-what-this-process-found-every-item-fixed-or-stated); [03 §2.6](docs/03-MECHANISM.md#26-what-g1-does-not-say)).
-
-Set absolute caps in tokens too: they bound an attacker who parks their own capital in the vault first ([15](docs/15-ADVERSARIAL-REVIEW.md)). A loan against allowlisted, Pyth-priced collateral is bounded by haircuts and Pyth, not by the limiter, and a guardian's freeze stops new ones ([threat model](docs/04-THREAT-MODEL.md), T5; [finding 90](docs/09-VERIFICATION.md#4-what-this-process-found-every-item-fixed-or-stated)).
-
-</details>
-
-When nobody responds, Bulkhead does not stop outflow within the limits: up to 10% of the vault asked for and paid within a day, plus queued payouts once due. Floor alone does not stop a drain through the existing code's own admin instructions, which is how Drift was drained; only the Vault bounds that ([06 §2](docs/06-FLOOR.md#2-floor-versus-a-bare-abort-binary), which also says why a bare abort binary is not enough).
-
-A protocol integrates by replacing two token transfers with two CPIs signed by its own PDA; Harbor (`programs/harbor`, 140 lines) is the demo protocol that does exactly that ([07](docs/07-INTEGRATION.md)). It names 4 to 8 guardian keys, and `attest` returns the live worst case to any program that asks, so a router or curator can refuse a venue whose bound is too wide ([02 §5](docs/02-PRODUCT.md#5-the-worst-case-attestation)). Who the guardians are, who pays and what a stolen guardian key can do: [FAQ](docs/FAQ.md).
+The same keys run on a local validator with the Cloud guardian (`cloud/e2e/quay.sh`, 148 checks), and both venues are [on devnet](#live-on-devnet). The demo site in `cloud/site/` plays these thefts against the demo service, and `node cloud/site/serve.mjs` runs it locally ([19 §11](docs/19-QUAY.md#11-the-demo-service)). What Quay is not, and why a venue's books are not the Vault's ledger: [19](docs/19-QUAY.md).
 
 ## A year of a real exchange's flows
 
-`tools/calibrate.py` replayed the whole history of one Solana perpetuals venue's USDC custody account through the default limits: 573,585 transactions over 379.8 days. Of its 349,001 outflow transactions, 2 would have queued, each for the six-hour minimum, and none would have been refused. Between 81.40% and 86.31% of the outflow volume was backed, paid to owners out of their own deposits, which the limiter never touches; the two figures are the tool's bounds for owners it first sees being paid.
+`tools/calibrate.py` replays a token account's real history through the limits. Here it replayed the whole history of one Solana perpetuals venue's USDC custody account at the defaults.
 
-The account is `FKcEb4TdPDTRuMnQDpSEPQBcrm15S73xiUD6Qf8ZLUkq`, owned by an account of the program that Phoenix's documentation gives as its Ember program id (reported). The replay is measured from public chain data and describes Bulkhead's rules on real flows, not the venue; no venue has been calibrated as an integrator ([evidence](evidence/calibration_2026-12-02.md)).
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/flows-dark.png">
+  <img alt="Dot grid, one dot for each of 380 days from 18 Nov 2025 to 2 Dec 2026, of one mainnet USDC custody account replayed through Bulkhead's default limits. Two days are in ember, 17 Mar and 21 Sep 2026, when a payout would have waited six hours. 349,001 outflows; 2 would have waited six hours; none refused. The account is owned by an account of the program Phoenix's documentation gives as its Ember program id (reported)." src="docs/assets/flows-light.png" width="100%">
+</picture></p>
+
+The account's 573,585 transactions span 379.8 days, which fall on 380 calendar days: one dot each. Between 81.40% and 86.31% of the outflow volume was backed: paid to owners out of their own deposits, which the limiter never touches. The two figures are the tool's two bounds for owners it first sees being paid.
+
+The account is `FKcEb4TdPDTRuMnQDpSEPQBcrm15S73xiUD6Qf8ZLUkq`. The replay is measured from public chain data. It describes Bulkhead's rules on real flows, not the venue, and no venue has been calibrated as an integrator ([evidence](evidence/calibration_2026-12-02.md)).
 
 ## Verify it yourself
 
@@ -145,13 +181,13 @@ These scripts install nothing. The core has zero dependencies, and Cloud and the
 | Fuzzing (libFuzzer, 9 targets) | 125M to 440M executions per target (17 Oct), no crash |
 | Property tests | 26/26, with coverage counters so a vacuous pass fails |
 | Golden vectors | 119/119 identical, Rust and Python |
-| End to end | S1 on a local validator ([above](#the-attack-measured)); Quay's keys on validators, 148 checks |
+| End to end | S1 on a local validator ([above](#one-key-against-a-vault-measured)); Quay's keys on validators, 148 checks |
 | On devnet | Floor, Vault and Harbor match PR #85's build byte for byte; S1 and Floor S10 ran there ([below](#live-on-devnet)) |
 | Findings | 161 findings in our own code and docs, each fixed or stated ([09 §4](docs/09-VERIFICATION.md#4-what-this-process-found-every-item-fixed-or-stated)); 96–161 recorded since 13 Oct |
 
 ## Live on devnet
 
-Floor, Vault and Harbor were deployed on 28 Sep 2026 and upgraded in place since (same ids, market and seal), most recently on 15 Oct. Each runs exactly the canonical build of PR #85, `main` at `3eec968`: Linux x86_64, as CI builds it and as the Solana Foundation's verifiable-build image reproduces it. The on-chain changes merged since (findings 107, 115, 116 and 132–134) are not deployed yet; CI's weekly devnet comparison says so until they are.
+Floor, Vault and Harbor were deployed on 28 Sep 2026 and upgraded in place since (same ids, market and seal), most recently on 15 Oct. Each runs exactly the canonical build of PR #85, `main` at `3eec968`: Linux x86_64, as CI builds it and as the Solana Foundation's verifiable-build image reproduces it. The on-chain changes merged since (findings 107, 115, 116 and 132–134) are not deployed yet. CI's weekly devnet comparison says so until they are.
 
 | Program | Devnet id | Build |
 |---|---|---|
@@ -165,13 +201,20 @@ Floor, Vault and Harbor were deployed on 28 Sep 2026 and upgraded in place since
 scripts/verify-devnet.sh   # builds Floor, Vault and Harbor as CI does and compares them with devnet
 ```
 
-A Mac build orders the Vault's functions differently, so compare with the canonical build, not a local one ([finding 43](docs/09-VERIFICATION.md#4-what-this-process-found-every-item-fixed-or-stated)). Floor, Vault and Harbor share one upgrade authority, a team key disclosed with the full hashes in [SECURITY.md](SECURITY.md#devnet-deployment); Quay's upgrade key is the team's too.
+A Mac build orders the Vault's functions differently, so compare with the canonical build, not a local one ([finding 43](docs/09-VERIFICATION.md#4-what-this-process-found-every-item-fixed-or-stated)). Floor, Vault and Harbor share one upgrade authority, a team key disclosed with the full hashes in [SECURITY.md](SECURITY.md#devnet-deployment). Quay's upgrade key is the team's too.
+
+<details>
+<summary>What ran there: the demo market, S1, Floor S10 and Quay's seal</summary>
+
+<br>
 
 - The demo market is Harbor over a Vault holding 10,000,000 test USDC (protocol [`26dY2HWr…`](https://explorer.solana.com/address/26dY2HWrczKyPYh8jB4cBgzFsf5gkYo789BfCBQXRvSq?cluster=devnet)). It was sealed on 1 Oct, after the 72-hour review that follows a seal proposal; until then no payout of any kind was possible.
 - S1 ran there with `cloud/e2e/s1.sh`, the script of the local run. The admin key ordered 12 payouts of 100,000 USDC; the [first was paid](https://explorer.solana.com/tx/2zBFf6Ho6oQLULthoJfHtpqYWGfz3NmJbbxFo3JqbceQFQNeq4d6nnHsfTRYHoPtA7RTmRQAqTTZne4zbg64fUKb?cluster=devnet) (the 2% burst) and 11 queued. The Cloud guardian [froze the protocol](https://explorer.solana.com/tx/3mjsHTaPDCu7q5MdtSZyYgBBUCSAxMDtnH4wPe6RPe49GYJWcE266fHbC51pgpyXMKtQGgeNErL4YGpCngSH5nUR?cluster=devnet) and cancelled all 11, leaving 9,900,000 in the vault.
 - It froze about 13 minutes after the first payout, not seconds as it does locally: a mistyped Compute Budget id made the node refuse every freeze until the id was corrected and the guardian restarted. A queued payout waits at least six hours, so nothing more could leave. The guardian now drops a refused compute budget and sends the freeze without it ([finding 47](docs/09-VERIFICATION.md#4-what-this-process-found-every-item-fixed-or-stated)).
 - Floor S10: a target program ([`CvZEMDwM…`](https://explorer.solana.com/address/CvZEMDwMaD8zDsWjvj8RgR2M2MNyFeoW5b4DYEz6eWbs?cluster=devnet)) was registered, [stopped by one guardian](https://explorer.solana.com/tx/VzwPxcMzikf5YRxGvoBhH4qWc8hKteDRKYrHPTEkfZ6BeP3t1xmugaKWNiATmQQaAZp3obrLuSxrPP4CYAQ5jhY?cluster=devnet), [restored byte-identical by two](https://explorer.solana.com/tx/4j61VvmWHfdNSgZnvvuzHsVzBML9NXYcfZLT6SU2AEeRtkD5Wyf39bDq4XvwQy77FmS8C92fPzjAZ2WboDLQR9DY?cluster=devnet), and left armed (`scripts/floor-devnet.sh`), with 17 of 17 forbidden actions refused.
 - Quay and its plain twin were set up on 3 Dec 2026, each with a house pool of 10,000,000 test USDC. The Quay venue's protocol was registered with the Vault on 2 Dec, and its seal becomes executable on 5 Dec 2026 at 20:08:30 UTC; until then the Vault refuses every release from it ([19 §12](docs/19-QUAY.md#12-on-devnet)).
+
+</details>
 
 Every signature: [08](docs/08-SCENARIOS.md#devnet-signatures).
 
@@ -190,8 +233,6 @@ Each in one line; the precise statements are in [02 §3](docs/02-PRODUCT.md#3-gu
 | G7 | Missing, stale or wide prices, unknown assets and overflow only ever reduce what is backed ([03 §4.2](docs/03-MECHANISM.md#42-pricing)) |
 | G8 | Floor deploys new code only after 72 hours without a veto; any guardian stops the program, and a quorum restores it byte for byte ([06](docs/06-FLOOR.md)) |
 | G9 | Bulkhead's and Floor's own upgrade authorities are burned after an audit; on devnet they are a disclosed team key ([SECURITY.md](SECURITY.md#devnet-deployment)) |
-
-Without absolute caps, capital an attacker parks in the vault before the attack widens the base G1 is measured against (A1b in [15](docs/15-ADVERSARIAL-REVIEW.md)).
 
 ## Repository
 

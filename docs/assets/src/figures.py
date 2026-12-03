@@ -9,6 +9,7 @@ are paper, dark cards are the sea. No figure types a number in:
     drift    Drift's loss beside the model's (reference/drift_model.py)
     attack   scenario S1 as it ran (s1-run.json, written by s1_timeline.py)
     arch     where Bulkhead sits
+    flows    a real exchange's year through the default limits (cloud/site/data/flows.json, as the site draws it)
 
 Figures 2-4 share one frame (FRAME, framed()): the padding, the headline, the
 gap to the content and the note are set here once, and a card is as tall as
@@ -327,7 +328,55 @@ def arch(theme):
     return framed(theme, head, content, note, css, js)
 
 
-FIGS = {"drift": drift, "attack": attack, "arch": arch}
+# ------------------------------------------------------------------ flows
+# The site's 380 days (cloud/site/data/flows.json, as below.mjs draws them): one dot a day,
+# a day on which a payout would have waited in ember at twice the size.
+NUM = {0: "No", 1: "One", 2: "Two", 3: "Three", 4: "Four", 5: "Five"}
+
+
+def flows(theme):
+    f = json.loads((ROOT / "cloud/site/data/flows.json").read_text())
+    strict, loose = f["bounds"]["strict"], f["bounds"]["loose"]
+    days, queued = f["days"], f["queued"]
+    assert strict["queued"] == loose["queued"] == len(queued) and strict["refused"] == loose["refused"], "the two bounds differ: say both"
+    delays = {q["delay_s"] for q in queued}
+    assert len(delays) == 1, "the waits differ: say each"
+    hours = int(next(iter(delays)) // 3600)
+    waited = {q["date"] for q in queued}
+    COLS = 38  # as the site's grid
+    rows = -(-len(days) // COLS)
+    cell = INNER / COLS
+    r = cell * 0.31  # a day; a waited day is twice the size, as on the site
+    g = []
+    for i, d in enumerate(days):
+        cx, cy = (i % COLS + 0.5) * cell, (i // COLS + 0.5) * cell
+        if d[0] in waited:
+            g.append(f'<circle class="mk" cx="{cx:.1f}" cy="{cy:.1f}" r="{2 * r:.1f}" fill="var(--hot)"/>')
+        else:
+            g.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r:.1f}" fill="var(--dot)"/>')
+    H = rows * cell
+    day = lambda iso: f"{int(iso[8:10])} {MONTHS[int(iso[5:7]) - 1]} {iso[:4]}"
+    short = lambda iso: f"{int(iso[8:10])} {MONTHS[int(iso[5:7]) - 1]}"
+    wd = sorted(waited)
+    word = {6: "six"}.get(hours, str(hours))
+    refused = "None" if strict["refused"] == 0 else f"{strict['refused']:,}"
+    css = """
+  .light { --dot: var(--line); }
+  .dark { --dot: rgba(243, 237, 226, 0.2); }
+  .cap { margin-top: 14px; }
+  .tally { margin-top: 22px; }"""
+    head = f'{len(days)} days of a real exchange. <em>{NUM.get(len(queued), len(queued))} payouts&nbsp;waited.</em>'
+    content = (f'<svg width="{INNER}" height="{H:.0f}" viewBox="0 0 {INNER} {H:.1f}" aria-hidden="true">{"".join(g)}</svg>'
+               f'<p class="t15 cap">One dot a day, {day(days[0][0])} to {day(days[-1][0])}. In ember, the days a payout would have waited: '
+               f'{" and ".join(short(x) for x in wd[:-1])}{" and " if len(wd) > 1 else ""}{day(wd[-1])}.</p>'
+               f'<p class="fig tally">{strict["n_out"]:,} outflows. {len(queued)} would have waited {word}&nbsp;hours. '
+               f'{refused} refused.</p>')
+    note = (f'Replayed with <code>tools/calibrate.py</code> at the default limits: {f["source"]["records"]:,} transactions of one mainnet USDC custody account '
+            f'(<code>{f["source"]["evidence"]}</code>), owned by an account of the program Phoenix\'s documentation gives as its Ember program id (reported).')
+    return framed(theme, head, content, note, css)
+
+
+FIGS = {"drift": drift, "attack": attack, "arch": arch, "flows": flows}
 
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
