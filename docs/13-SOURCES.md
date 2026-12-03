@@ -20,6 +20,20 @@ Accessed 26–27 Sep 2026 unless noted. Re-check any figure before putting it on
 - Wikipedia, response timeline: https://en.wikipedia.org/wiki/2026_Binance_hack
 - Release digests pinned in `scripts/fetch-toolchain.sh` (GitHub API, read 5 Nov 2026): https://api.github.com/repos/anza-xyz/platform-tools/releases/tags/v1.57 · https://api.github.com/repos/anza-xyz/agave/releases/tags/v4.3.0
 
+## Ostium incident (15 Jul 2026; accessed 3 Dec 2026; used in `01 §11`)
+- The Block, trading paused, the loss and Blockaid's report quoted (15 Jul 2026): https://www.theblock.co/post/408450/ostium-pauses-trading-after-apparent-18-million-vault-exploit
+- Galaxy Research, the loss, the transactions and the keys used (Zack Pokorny, 17 Jul 2026): https://www.galaxy.com/insights/research/ostium-left-an-opening-for-exploiters-and-24m-went-out-the-door
+
+## Pyth on devnet (read 2 Dec 2026; used in `19 §6`, `10 §4`)
+- `getAccountInfo` of the sponsored SOL/USD price feed account `7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE` from the public devnet and mainnet RPCs, saved as `cloud/test/pyth-sol-usd.json`; owner, the Pyth receiver `rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ` (the `RECEIVER` in `programs/vault/src/pyth.rs`)
+
+## Withdrawal limits elsewhere (read 3 Dec 2026; used in `01 §8`, `01 §12`)
+- Phoenix documentation, collateral and withdrawals (the Ember program id, the withdrawal budget "as of November 12, 2026"): https://docs.phoenix.trade/phoenix/collateral-and-accounts/collateral.md
+- dYdX documentation, withdrawal limits: https://docs.dydx.xyz/concepts/trading/limits/withdrawal-limits
+
+## Calibration replay (2 Dec 2026; used in `01 §12`, `07 §4`)
+- The full transaction history of token account `FKcEb4TdPDTRuMnQDpSEPQBcrm15S73xiUD6Qf8ZLUkq`, fetched by `tools/calibrate.py fetch` through a Helius RPC endpoint; `getAccountInfo` of it and of its owner on the public mainnet RPC (3 Dec 2026). Commands and output: `evidence/calibration_2026-12-02.md`
+
 ## Incident statistics
 - Zhou, Xiong, Ernstberger, Chaliasos, Wang, Wang, Qin, Wattenhofer, Song, Gervais. "SoK: Decentralized Finance (DeFi) Attacks." IEEE S&P 2023. arXiv 2208.13035v3: https://arxiv.org/abs/2208.13035 (Table VI; §V-A)
 - Chainalysis, 2024 private key compromise share (search result): https://www.chainalysis.com/blog/crypto-hacking-stolen-funds-2025/

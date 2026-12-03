@@ -19,10 +19,11 @@
 //! deposits and payouts are CPIs signed by Quay's caller PDA, as in Harbor;
 //! and plain (`custody = 1`), where tokens sit in a token account the venue
 //! PDA owns, the ordinary design, kept for comparison. Both run the venue's
-//! own budget. The budget bounds an oracle thief but also holds honest
-//! traders' own money, and it does not bound the admin, who can lift it at
-//! once. Under Bulkhead a trader's own deposit is never held, and the limit
-//! that matters is the Vault's, which no Quay key can loosen.
+//! own budget, if it sets one. A budget bounds an oracle thief but also holds
+//! honest traders' own money, and it does not bound the admin, who can lift
+//! it at once. Under Bulkhead a venue needs none: the Vault never holds a
+//! trader's own deposit, and the limit that matters is the Vault's, which no
+//! Quay key can loosen.
 //!
 //! Instruction tags, account orders and data layouts are in `ix` and above
 //! each handler; records are in `state.rs`, the token movements in
