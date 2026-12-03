@@ -291,7 +291,8 @@ export const DEFAULT_POLICY = {
    * loses nothing but the first day's burst, and took ~77% of a 10M vault in
    * 30 days with no freeze and no alert (docs/09, finding 76). The 72-hour
    * rule and the outflow alerts below are the answer to that, not this rule.
-   * 0 disables the rule. Keep it above the calibrated honest daily unbacked
+   * It cannot be turned off: `checkPolicy` refuses 0 here, as for the 1-hour
+   * rule. Keep it above the calibrated honest daily unbacked
    * flow (docs/07 §4: defaults are 1.5× that ceiling, so 5% / 1.5 ≈ 3.3% a day). */
   freezeFractionOfWorst24h: 0.5,
   /** Freeze when unbacked outflow to non-allowlisted owners within the last
