@@ -28,7 +28,7 @@ Drift is not an outlier. 37 of 54 multisigs governing solgov-tracked Solana prot
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/arch-dark.png">
-  <img alt="Diagram. A depositor puts tokens into the Vault, which owns the token accounts; the protocol's admin key orders payouts. Three ways out: your own deposit is paid at once; payouts within the limits, which refill at 2% an hour and 5% a day, are paid; above that they wait at least six hours in public, where a guardian can cancel them. Guardians can freeze, cancel and veto, and can never pay. Floor holds the protocol's upgrade key, and new code waits 72 hours." src="docs/assets/arch-light.png" width="100%">
+  <img alt="Diagram. The Vault, drawn as a ship, owns the token accounts. A depositor puts money in, and the protocol's admin key orders payouts. Three ways out: your own deposit is paid at once; payouts within the limits are paid; above that they wait at least six hours in public, where a guardian can cancel them. Guardians can freeze, cancel and veto, and can never pay. Floor holds the protocol's upgrade key, and new code waits 72 hours." src="docs/assets/arch-light.png" width="100%">
 </picture></p>
 
 On Solana the one control an admin or upgrade key cannot get around is ownership of the token account. Bulkhead becomes that owner.
@@ -87,7 +87,7 @@ Scenario S1, run end to end on a local validator.
 </picture></p>
 
 - One command reproduces it: `E2E=1 scripts/check-programs.sh`.
-- The burst is 2% of what the vault holds at each payout. After the first 100,000 less than 100,000 of it was left, so the second did not fit. An attacker who packs ten payouts sized to the burst into one transaction gets 199,000 inside it, and the rest waits in public ([S8](docs/08-SCENARIOS.md#s8-one-transaction-beats-any-stop-button)).
+- The burst is 2% of what the vault holds at each payout. After the first 100,000, under 100,000 of it was left, so the second did not fit. An attacker who packs ten payouts sized to the burst into one transaction gets 199,000 inside it, and the rest waits in public ([S8](docs/08-SCENARIOS.md#s8-one-transaction-beats-any-stop-button)).
 - With three guardians the freeze came 5.4 to 5.6 s after the first payout with a healthy RPC, and 13 to 20 s with every RPC call delayed 1.5 s ([finding 82](docs/09-VERIFICATION.md#4-what-this-process-found-every-item-fixed-or-stated)).
 - Afterwards nothing was pending, and the status page's figures equalled the program's own `attest`. The same script ran on devnet on 1 Oct ([below](#live-on-devnet)).
 

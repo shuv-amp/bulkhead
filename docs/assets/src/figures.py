@@ -194,7 +194,7 @@ def drift(theme):
 
     first, by_day = rows[0][1], rows[2][1]
     head = (f'Drift lost ${float(dm.TOTAL):.0f}M in about twelve minutes. '
-            f'<em>Behind Bulkhead, {m(first)} with a guardian at {freeze // 60}&nbsp;minutes;<br>{m(by_day)} if nobody acts for a&nbsp;day.</em>')
+            f'<em>Behind Bulkhead, {m(first)}. Unwatched for a&nbsp;day, {m(by_day)}.</em>')
     content = ['<div class="rows">',
                row("Drift, 1 April 2026", "the admin key, as it happened", dm.TOTAL, m(dm.TOTAL),
                    f"{float(dm.TOTAL / tvl * 100):.0f}% of the vault", hot=True),
@@ -269,32 +269,41 @@ def attack(theme):
 # ------------------------------------------------------------------ arch
 def arch(theme):
     # One grid, in the content's own pixels. The ship is ship.mjs's drawing,
-    # viewBox -4 -12 648 166; P maps a point of it onto the grid.
-    SX, SY, SHIP = 222, 18, 486
+    # viewBox -4 -12 648 166; P maps a point of it onto the grid. The Vault is
+    # named above its ship, as the site names its ships; guardians sit under the
+    # keel and Floor under the protocol, on one last row.
+    SX, SY, SHIP = 222, 66, 486
     S = SHIP / 648
     P = lambda vx, vy: (SX + (vx + 4) * S, SY + (vy + 12) * S)
-    bottom = P(0, 150)[1]
+    keel = P(0, 150)[1]
     stern = P(0, 0)[0]  # the hull's flat stern, from the deck down to y 100
     LX, RX = 176, 742  # where the left labels end; where the ways out begin
-    outs = [36, 98, 176]  # each way out's top
-    gy = bottom + 118  # the guardians' and Floor's row
+    NAME, SUB1, SUB2, T17 = 31, 25, 46, 24  # a Fraunces name; a Hanken 15 line under it, one or two; a Hanken 17 line
+    dep, pro = 46, 122  # the depositor's and the protocol's tops
+    gy = round(keel) + 54  # the last row: guardians under the keel, Floor under the protocol
+    # the three ways out, evenly spaced and centred on the hull
+    hs = [T17 + 21, T17 + 21, T17 + 42]
+    gap = 12
+    mid = (P(0, 40)[1] + keel) / 2
+    top0 = mid - (sum(hs) + 2 * gap) / 2
+    outs = [round(top0 + sum(hs[:k]) + k * gap) for k in range(3)]
     def bow(vy):  # the hull's outer bow edge at depth vy (ship.mjs HULL: from (640,40) via (622,78), (598,150) to (540,150))
         b = lambda t, a, c, d, e: (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * c + 3 * (1 - t) * t * t * d + t ** 3 * e
         lo, hi = 0.0, 1.0
         for _ in range(50):
-            mid = (lo + hi) / 2
-            lo, hi = (mid, hi) if b(mid, 40, 78, 150, 150) < vy else (lo, mid)
+            m = (lo + hi) / 2
+            lo, hi = (m, hi) if b(m, 40, 78, 150, 150) < vy else (lo, m)
         return P(b(lo, 640, 622, 598, 540) + 12, vy)  # 12 units (about 9 px) clear of the hull
     hot = "var(--hot)"
     wires = [
-        arrow(LX, 34, stern - 4, P(0, 62)[1]),                                    # a depositor: tokens in
-        arrow(LX, 148, stern - 4, P(0, 90)[1], dashed=True),                      # the protocol: orders payouts
-        arrow(*bow(60), RX - 12, outs[0] + 11),                                   # own deposit: out at once
-        arrow(*bow(86), RX - 12, outs[1] + 11),                                   # within the limits
-        arrow(*bow(110), RX - 12, outs[2] + 11, color=hot),                       # above them: the queue
-        arrow(486, gy - 8, 486, bottom + 6, dashed=True),                         # guardians: the vault
-        arrow(616, gy + 6, RX - 12, outs[2] + 60, dashed=True),                   # guardians: the queue
-        arrow(20, gy - 8, 20, 208, dashed=True),                                  # Floor: the protocol's program
+        arrow(LX, dep + 18, stern - 4, P(0, 58)[1]),                              # a depositor: tokens in
+        arrow(LX, pro + 18, stern - 4, P(0, 92)[1], dashed=True),                 # the protocol: orders payouts
+        arrow(*bow(44), RX - 12, outs[0] + hs[0] / 2),                            # own deposit: out at once
+        arrow(*bow(84), RX - 12, outs[1] + hs[1] / 2),                            # within the limits
+        arrow(*bow(128), RX - 12, outs[2] + hs[2] / 2, color=hot),                # above them: the queue
+        arrow(500, gy - 6, 500, keel + 6, dashed=True),                           # guardians: the vault
+        arrow(622, gy + 14, RX - 12, outs[2] + hs[2] - 6, dashed=True),           # guardians: the queue
+        arrow(20, gy - 6, 20, pro + NAME + SUB2 + 8, dashed=True),                # Floor: the protocol's program
     ]
     css = f"""
   .plan > div {{ position: absolute; }}
@@ -307,17 +316,18 @@ def arch(theme):
   .ship svg {{ width: 100%; height: auto; }}
   .dark .hull, .dark .house {{ fill: var(--sea-ink); }}
   .dark .cell, .dark .port {{ fill: var(--sea); }}"""
+    vault_x = round(P(236, 0)[0])  # over the open deck, clear of the deckhouse and the funnel
     content = f"""<div class="plan">
     <svg class="wires" width="{INNER}" height="1" style="position:absolute;left:0;top:0" aria-hidden="true">{"".join(wires)}</svg>
-    <div class="who" style="left:0;top:8px;width:{LX - 12}px"><b class="fig">A depositor</b><span class="t15">puts in their own money</span></div>
-    <div class="who" style="left:0;top:122px;width:{LX - 12}px"><b class="fig">The protocol</b><span class="t15">its admin key orders payouts</span></div>
+    <div class="who" style="left:{vault_x}px;top:0;width:260px"><b class="fig">The Vault</b><span class="t15">owns the token accounts</span></div>
+    <div class="who" style="left:0;top:{dep}px;width:{LX - 12}px"><b class="fig">A depositor</b><span class="t15">puts money in</span></div>
+    <div class="who" style="left:0;top:{pro}px;width:{LX - 12}px"><b class="fig">The protocol</b><span class="t15">its admin key orders payouts</span></div>
     <div class="ship"><svg id="vault" viewBox="-4 -12 648 166" aria-hidden="true"></svg></div>
-    <div class="who" style="left:{SX + 40}px;top:{bottom + 16:.0f}px;width:240px"><b class="fig">The Vault</b><span class="t15">owns the token accounts</span></div>
     <div class="out t17" style="left:{RX}px;top:{outs[0]}px">Your own deposit<span class="t15">paid at once</span></div>
-    <div class="out t17" style="left:{RX}px;top:{outs[1]}px">Within the limits<span class="t15">paid; they refill at 2% an hour and 5%&nbsp;a&nbsp;day</span></div>
+    <div class="out t17" style="left:{RX}px;top:{outs[1]}px">Within the limits<span class="t15">paid</span></div>
     <div class="out t17 hot" style="left:{RX}px;top:{outs[2]}px">Above that<span class="t15">waits at least six hours in public; a guardian can cancel it</span></div>
-    <div class="who" style="left:472px;top:{gy:.0f}px;width:300px"><b class="fig">Guardians</b><span class="t15">can freeze, cancel and veto; can never pay</span></div>
-    <div class="who" style="left:0;top:{gy:.0f}px;width:430px"><b class="fig">Floor</b><span class="t15">holds the protocol's upgrade key; new code waits 72&nbsp;hours</span></div>
+    <div class="who" style="left:486px;top:{gy}px;width:300px"><b class="fig">Guardians</b><span class="t15">can freeze, cancel and veto; can never pay</span></div>
+    <div class="who" style="left:0;top:{gy}px;width:430px"><b class="fig">Floor</b><span class="t15">holds the protocol's upgrade key; new code waits 72&nbsp;hours</span></div>
   </div>"""
     note = ('Solid arrows move tokens. Dashed arrows carry authority (an order, a freeze, a cancel, a veto), never a payment. '
             'Loosening any limit waits 72 hours in public; tightening is instant.')
