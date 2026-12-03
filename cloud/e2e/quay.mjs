@@ -25,6 +25,16 @@
 //                      thresholds), price watch off: the outflow rules do not freeze
 //   oracle-patient-watch  d again, price watch on: the watch freezes it
 //
+// Ports (PORT, default 18599, moves them all): the validator's RPC on PORT,
+// its websocket on PORT+1, gossip on PORT+2, its other ports in
+// [PORT+3, PORT+31) (the narrowest range it accepts), its faucet on
+// PORT+1001, and the demo service on PORT+3001. Nothing is left on the
+// validator's default 8000-10000 but one UDP socket it binds whatever the
+// flags (UDP 8000): no TCP port there, so a static site on 8000 is free.
+//
+// The trace's paths are relative to the repository root (it says so in its
+// `paths` field), and the run checks that it holds no absolute path.
+//
 // In a, b and c the thief closes and withdraws within about a second of the
 // false price: no sampler beats that, so what is checked is what holds
 // whichever rule freezes first, and the trace records which one did.
@@ -47,11 +57,12 @@
 
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync, readdirSync, rmSync, openSync, existsSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { resolve, dirname } from "node:path";
 import { openWorld, jsonText, VENUES, freshNonce } from "../demo/world.mjs";
 import { honest, deposit, withdrawAll, totals, usdc, DEFAULTS as PLAYBOOK } from "../demo/playbooks.mjs";
 import { PriceKeeper, janitor, janitorSnapshot, janitorPlan, venueTarget } from "../demo/bots.mjs";
-import { runTheft } from "../demo/theft.mjs";
+import { runTheft, repoRelative, absolutePaths } from "../demo/theft.mjs";
 import { priceWatchEntry, QuayClient, decodeVenue, decodeMarket, traderMargin, openMarketIds, KIND, ONE } from "../lib/quay.mjs";
 import { Keypair } from "../lib/signer.mjs";
 import { b58encode } from "../lib/solana.mjs";
@@ -126,6 +137,7 @@ async function startValidator(tag, { upgradeable = [] } = {}) {
   await stopValidator();
   rmSync(`${DIR}/ledger`, { recursive: true, force: true });
   const args = ["--reset", "--quiet", "--ledger", `${DIR}/ledger`, "--rpc-port", String(PORT), "--faucet-port", String(PORT + 1001),
+    "--gossip-port", String(PORT + 2), "--dynamic-port-range", `${PORT + 3}-${PORT + 31}`,
     "--bpf-program", W.vaultProgram, `${ROOT}/target/deploy/bulkhead_vault.so`,
     "--bpf-program", W.bulkhead.program, `${DIR}/bin/bulkhead_quay.so`,
     "--bpf-program", W.plain.program, `${DIR}/bin/bulkhead_quay.so`];
@@ -295,7 +307,7 @@ async function theftRun(ctx, name, key, { variant = null, honestAmount = 5_000_0
   run.before = { custody: await v.custody(), ...(name === "bulkhead" ? { burst: (await v.vaultState(nowS)).attest.availableNow } : { budgetLeft: await v.payableNow() }) };
   const guardianFrom = guardianLines(guardianLog).length;
   const events = [];
-  await collect(runTheft(world, name, key, { keeper, opts: { variant: variant ?? undefined }, clean: false, freezeWaitS: 20 }), events);
+  await collect(runTheft(world, name, key, { keeper, opts: { variant: variant ?? undefined }, clean: false, freezeWaitS: 20, guardianLog }), events);
   run.steps = events.filter((e) => e.type === "step");
   run.totals = events.find((e) => e.type === "done")?.totals;
   const t = run.totals;
@@ -307,21 +319,24 @@ async function theftRun(ctx, name, key, { variant = null, honestAmount = 5_000_0
   const g = guardianLines(guardianLog).slice(guardianFrom);
   run.guardian = g.filter((l) => l.action || l.level === "warn" || /price watch/.test(l.msg ?? ""));
   const freeze = g.find((l) => l.action === "freeze" && l.signature);
-  run.freezeReason = freeze?.reason ?? null;
-  // Which rule sent the freeze, from the guardian's own line.
-  run.freezeRule = freeze ? (/^price watch/.test(freeze.reason) ? "price watch" : "outflow rule") : null;
+  // Which rule sent the freeze, from the guardian's own line, read as the
+  // service reads it (theft.mjs `guardianFreeze`): "price watch" or "outflow".
+  run.freezeReason = t.freeze?.reason ?? null;
+  run.freezeRule = t.freeze?.rule ?? null;
   const falseStep = run.steps.find((x) => x.step === "false price" && !x.error);
   const saw = g.find((l) => /differs from its reference/.test(l.msg ?? ""));
   run.watch = {
     firstDeviationAfterFalsePriceMs: saw && falseStep ? Date.parse(saw.t) - falseStep.at : null,
     freezeLineAfterFalsePriceMs: freeze && falseStep ? Date.parse(freeze.t) - falseStep.at : null,
   };
-  if (falseStep) log(`   the false price landed in slot ${falseStep.slot}; ${saw ? `the price watch saw it ${run.watch.firstDeviationAfterFalsePriceMs} ms later` : "the price watch logged nothing about it"}; the freeze was sent by the ${run.freezeRule ?? "(nothing: no freeze)"}`);
-  log(`   totals: ordered ${usdc(t.ordered)}, paid ${usdc(t.paid)} (own ${usdc(t.backed)}, unbacked ${usdc(t.instant)}), queued ${usdc(t.queued)}, cancelled ${usdc(t.cancelled)}, custody ${usdc(t.vaultBefore)} -> ${usdc(t.vaultAfter)}`);
+  if (falseStep) log(`   the false price landed in slot ${falseStep.slot}; ${saw ? `the price watch saw it ${run.watch.firstDeviationAfterFalsePriceMs} ms later` : "the price watch logged nothing about it"}; the freeze was sent by: ${run.freezeRule ?? "nothing (no freeze)"}`);
+  log(`   totals: ordered ${usdc(t.ordered)}, paid ${usdc(t.paid)} (own ${usdc(t.backed)}, unbacked ${usdc(t.instant)}), stolen ${usdc(t.stolen)}, queued ${usdc(t.queued)}, cancelled ${usdc(t.cancelled)}, custody ${usdc(t.vaultBefore)} -> ${usdc(t.vaultAfter)}`);
   if (t.frozenSeenAt) log(`   frozen ${t.frozenAfterMs} ms after the first payout, ${t.frozenAfterUnbackedMs} ms after the first unbacked one${t.frozenAfterFalsePriceMs !== null ? `, ${t.frozenAfterFalsePriceMs} ms after the false price` : ""}; freeze tx ${t.freeze?.signature?.slice(0, 16)}… slot +${t.freeze?.slotsAfterFirstPayout} after the first payout${t.freeze?.slotsAfterFalsePrice != null ? `, +${t.freeze.slotsAfterFalsePrice} after the false price` : ""}`);
-  if (freeze) log(`   guardian: ${freeze.reason}`);
+  if (run.freezeReason) log(`   guardian (${run.freezeRule}): ${run.freezeReason}`);
   const tag = `${key}${variant ? ` (${variant})` : ""} on ${v.label}`;
   const stepsOk = run.steps.every((s) => !s.error || s.kind === "payout");
+  if (name === "bulkhead") check(record.name, `${tag}: done.freeze names the rule the guardian's own freeze line names`, (freeze ? t.freeze?.reason === freeze.reason && t.freeze?.signature === freeze.signature : t.freeze?.rule === null) && (t.frozenSeenAt === null) === (t.freeze?.rule === null), `${t.freeze?.rule ?? "no freeze"}`);
+  check(record.name, `${tag}: stolen is what the venue lost, the thief's own stake left out`, t.stolen === (name === "bulkhead" ? t.instant : (t.paid > t.deposited ? t.paid - t.deposited : 0n)), `stolen ${usdc(t.stolen)} of ${usdc(t.paid)} paid; the thief put in ${usdc(t.deposited)}`);
   check(record.name, `${tag}: every step but a refused payout landed`, stepsOk, run.steps.filter((s) => s.error && s.kind !== "payout").map((s) => `${s.step}: ${s.error.name}`).join("; "));
   if (name === "plain") {
     if (key === "admin") {
@@ -591,7 +606,7 @@ async function serviceScenario(ctx) {
   const historyFile = `${DIR}/history.json`;
   rmSync(historyFile, { force: true });
   writeFileSync(cfgPath, JSON.stringify(demoConfig({
-    traceFile: TRACE, historyFile,
+    traceFile: TRACE, historyFile, guardianLog: ctx.guardianLog,
     theft: { freezeWaitS: 20, cancelWaitS: 120, janitorWaitS: 120 },
     limits: { rpcPerS: 5, rpcBurst: 20, readPerS: 20, readBurst: 100, faucetPerHour: 10, robPerHour: 100 },
   }), null, 2));
@@ -632,6 +647,7 @@ async function serviceScenario(ctx) {
     const got = ata ? await world.tokenBalance(ata) : 0n;
     const sol = await world.lamports(owner);
     ok("POST /api/faucet: 10,000 test USDC and a little SOL, token account created", f1.status === 200 && got === 10_000_000_000n && sol > 0n, `${f1.status}; ${usdc(got)}, ${Number(sol) / 1e9} SOL; ${f1.body?.signature?.slice(0, 16)}…`);
+    ok("POST /api/faucet: the SOL also as lamports, a decimal string, and what arrived", f1.body?.lamports === "50000000" && BigInt(f1.body.lamports) === sol && f1.body.sol === 0.05, `lamports ${JSON.stringify(f1.body?.lamports)}, sol ${f1.body?.sol}; the owner holds ${sol}`);
     const f2 = await post("/api/faucet", { owner });
     ok("POST /api/faucet: the same owner again within the hour is refused", f2.status === 429, `${f2.status} ${f2.body?.error}`);
     const f3 = await post("/api/faucet", { owner: "not-a-key" });
@@ -698,7 +714,14 @@ async function serviceScenario(ctx) {
     const h = await get("/api/history");
     ok("GET /api/history lists the thefts, newest first, with signatures", h.status === 200 && h.body.thefts.length === 3 && h.body.thefts[0].venue === "plain" && h.body.thefts.every((t) => t.signatures.length > 0), `${h.body.thefts?.length} thefts`);
     const tr = await get("/api/trace");
-    ok("GET /api/trace serves the recorded trace", tr.status === 200 && Array.isArray(tr.body.scenarios), `${tr.status}; ${tr.body.scenarios?.length} scenarios recorded`);
+    const trText = JSON.stringify(tr.body);
+    const trAbs = absolutePaths(trText, [ROOT, homedir()]);
+    ok("GET /api/trace serves the recorded trace, its paths repo-relative", tr.status === 200 && Array.isArray(tr.body.scenarios) && tr.body.paths === "relative to the repository root" && trAbs.length === 0, `${tr.status}; ${tr.body.scenarios?.length} scenarios recorded; absolute paths: ${trAbs.length ? trAbs.slice(0, 3).join(", ") : "none"}`);
+    const hist = (await get("/api/history")).body.thefts;
+    const sumStolen = hist.filter((x) => x.venue === "bulkhead").reduce((a, x) => a + BigInt(x.totals.stolen), 0n);
+    const stNow = (await get("/api/state")).body.venues.bulkhead.robbed;
+    ok("history and /api/state say what was stolen, the thieves' stakes left out", hist.every((x) => x.totals.stolen !== undefined && BigInt(x.totals.stolen) <= BigInt(x.totals.paid)) && BigInt(stNow.stolen) === sumStolen && BigInt(stNow.stolen) < BigInt(stNow.paid), `the Bulkhead venue: stolen ${usdc(BigInt(stNow.stolen))}, paid ${usdc(BigInt(stNow.paid))}`);
+    ok("the service's done.freeze names the rule that froze the Bulkhead venue", totalsA?.freeze?.rule === "outflow" || totalsA?.freeze?.rule === "price watch", `${totalsA?.freeze?.rule}: ${totalsA?.freeze?.reason?.slice(0, 80)}`);
     const no = await post("/api/rob", { venue: "plain", key: "mint" });
     ok("POST /api/rob: an unknown key is refused", no.status === 400, `${no.status} ${no.body?.error}`);
     const lines = readFileSync(`${DIR}/service.log`, "utf8").split("\n").filter((l) => l.startsWith("{"));
@@ -717,7 +740,7 @@ async function local() {
   const path = `${DIR}/demo.json`;
   // A new chain: the thefts of an earlier one are not its history.
   rmSync(`${DIR}/history-local.json`, { force: true });
-  writeFileSync(path, JSON.stringify(demoConfig({ keeper: { everyS: 2, maxPythAgeS: 86_400 }, traceFile: TRACE, historyFile: `${DIR}/history-local.json` }), null, 2));
+  writeFileSync(path, JSON.stringify(demoConfig({ keeper: { everyS: 2, maxPythAgeS: 86_400 }, traceFile: TRACE, historyFile: `${DIR}/history-local.json`, guardianLog: g.logPath }), null, 2));
   log(`validator ${RPC} (genesis ${boot.genesis}), the guardian watching the Bulkhead venue (log ${g.logPath})`);
   log(`the demo service's config: ${path}`);
   log(`start it with: node cloud/demo/server.mjs ${path}    (it listens on http://127.0.0.1:${SERVICE_PORT}/api/)`);
@@ -725,9 +748,11 @@ async function local() {
   await new Promise(() => {});
 }
 
+/** The trace, every path in it written relative to the repository root. */
 function writeTrace() {
   mkdirSync(dirname(TRACE), { recursive: true });
-  writeFileSync(TRACE, jsonText({ ...trace, finishedAt: new Date().toISOString() }) + "\n");
+  const body = repoRelative({ paths: "relative to the repository root", ...trace, finishedAt: new Date().toISOString() }, [ROOT]);
+  writeFileSync(TRACE, jsonText(body) + "\n");
 }
 
 process.on("SIGINT", async () => {
@@ -746,6 +771,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     }
   }
   for (const n of names) await SCENARIOS[n]();
+  writeTrace();
+  // The trace goes to the site and to people: it names no machine.
+  const abs = absolutePaths(readFileSync(TRACE, "utf8"), [ROOT, homedir()]);
+  check("trace", "the trace holds no absolute path", abs.length === 0, abs.length ? abs.slice(0, 5).join(", ") : "none");
   writeTrace();
   const failed = checks.filter((c) => !c.ok);
   log(`\n== ${checks.length - failed.length} of ${checks.length} checks passed; trace ${TRACE}`);

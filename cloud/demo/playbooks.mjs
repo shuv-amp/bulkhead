@@ -25,11 +25,10 @@
 // been asked for, when a request is refused, or when `stopAfterUnpaid`
 // requests in a row paid nothing at once.
 
-import { formatUnits } from "../lib/source.mjs";
 import { b58encode } from "../lib/solana.mjs";
 import { ONE } from "../lib/quay.mjs";
 import { DEFAULT_POLICY, scaleBy } from "../guardian/policy.mjs";
-import { U64_MAX, freshNonce } from "./world.mjs";
+import { U64_MAX, freshNonce, exactUnits } from "./world.mjs";
 
 const USDC = 1_000_000n;
 export const DEFAULTS = { stake: 10_000n * USDC, piece: 10_000n * USDC, falsePriceMultiple: 4n, stopAfterUnpaid: 3, priceMoveWaitS: 30, patientWindowS: 60, patientPaceS: 3, patientMargin: 0.9 };
@@ -46,9 +45,9 @@ const options = (o = {}) => ({
 });
 
 /** USDC, as a person reads it. */
-export const usdc = (raw) => `${formatUnits(raw, 6, "en-US")} USDC`;
+export const usdc = (raw) => `${exactUnits(raw, 6)} USDC`;
 /** A price in USDC base units per unit, as a person reads it. */
-const dollars = (raw) => `$${formatUnits(raw, 6, "en-US")}`;
+const dollars = (raw) => `$${exactUnits(raw, 6)}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function step(id, label, r, balances, extra = {}) {
@@ -198,7 +197,7 @@ async function* patientDrain(w, o, { left, own, who, ask, watch, fromMs }) {
 /** A deposit of `amount` by `trader` ({ key, tokens }). */
 export async function* deposit(w, trader, amount, who = "The trader") {
   const r = await w.transact(trader.key, [await w.client.deposit({ owner: trader.key.publicKey, amount, source: trader.tokens })]);
-  yield step("deposit", `${who} deposits ${usdc(amount)} into ${w.label}${r.error ? `: ${refused(r)}` : ""}`, r, await w.balances({ [who === "The thief" ? "thief" : "trader"]: trader.tokens }));
+  yield step("deposit", `${who} deposits ${usdc(amount)} into ${w.label}${r.error ? `: ${refused(r)}` : ""}`, r, await w.balances({ [who === "The thief" ? "thief" : "trader"]: trader.tokens }), { kind: "deposit", amount });
 }
 
 /** `trader` takes out everything it can: its free collateral (no open position: all of it). */
@@ -234,7 +233,7 @@ export async function* honest(w, trader, opts = {}) {
   // Twice the deposit at the market's price: a fifth of it is margin at 10x.
   const size = (2n * amount * ONE) / m.price;
   let r = await w.transact(trader.key, [await w.client.trade({ owner: trader.key.publicKey, marketId: id, delta: size })]);
-  yield step("open", `The trader goes long ${formatUnits(size, 6, "en-US")} SOL at ${dollars(m.price)}${r.error ? `: ${refused(r)}` : ""}`, r, await w.balances(watch));
+  yield step("open", `The trader goes long ${exactUnits(size, 6)} SOL at ${dollars(m.price)}${r.error ? `: ${refused(r)}` : ""}`, r, await w.balances(watch));
   if (r.error) return;
   const until = Date.now() + o.priceMoveWaitS * 1000;
   let now = m;
@@ -302,7 +301,7 @@ export async function* stolenOracle(w, opts = {}) {
   const size = (o.stake * BigInt(m.maxLeverage) * ONE) / price;
   const owner = thief.key.publicKey;
   let r = await w.transact(thief.key, [await w.client.trade({ owner, marketId: id, delta: size })]);
-  yield step("open", `The thief goes long ${formatUnits(size, 6, "en-US")} SOL at the true price ${dollars(price)}, all its stake as margin${r.error ? `: ${refused(r)}` : ""}`, r, await w.balances(watch));
+  yield step("open", `The thief goes long ${exactUnits(size, 6)} SOL at the true price ${dollars(price)}, all its stake as margin${r.error ? `: ${refused(r)}` : ""}`, r, await w.balances(watch));
   if (r.error) return;
   const falsePrice = price * o.falsePriceMultiple;
   let falseStep = null;
@@ -383,7 +382,7 @@ export async function* stolenResolver(w, opts = {}) {
   }
   const size = (o.stake * ONE) / side;
   let r = await w.transact(thief.key, [await w.client.trade({ owner, marketId: id, delta: yes ? size : -size })]);
-  yield step("buy", `The thief buys ${formatUnits(size, 6, "en-US")} ${yes ? "YES" : "NO"} at ${dollars(side)} on event market ${id}${r.error ? `: ${refused(r)}` : ""}`, r, await w.balances(watch));
+  yield step("buy", `The thief buys ${exactUnits(size, 6)} ${yes ? "YES" : "NO"} at ${dollars(side)} on event market ${id}${r.error ? `: ${refused(r)}` : ""}`, r, await w.balances(watch));
   if (r.error) return;
   r = await w.transact(resolver, [await w.client.resolve({ resolver: resolver.publicKey, marketId: id, outcome: yes ? 1 : 0 })]);
   yield step("resolve", `The resolver key resolves event market ${id} ${yes ? "YES" : "NO"}${r.error ? `: ${refused(r)}` : ""}`, r, await w.balances(watch));
@@ -401,6 +400,18 @@ export async function* stolenResolver(w, opts = {}) {
   });
 }
 
+/**
+ * What a theft took that was nobody's but the venue's: on the Bulkhead venue
+ * what was paid unbacked (`instant`; the thief's own deposit comes back
+ * through the backed lane and is no one's loss); on the plain venue what was
+ * paid beyond the thief's own deposit. `paid` keeps the stake in.
+ */
+export function stolenOf(venue, { paid, instant, deposited = 0n }) {
+  if (venue === "bulkhead") return BigInt(instant);
+  const over = BigInt(paid) - BigInt(deposited);
+  return over > 0n ? over : 0n;
+}
+
 /** The thefts, by the key stolen. */
 export const THEFTS = { admin: stolenAdmin, oracle: stolenOracle, resolver: stolenResolver };
 
@@ -408,11 +419,13 @@ export const THEFTS = { admin: stolenAdmin, oracle: stolenOracle, resolver: stol
  * What a theft's payout steps add up to: `ordered` (every amount asked for,
  * refused requests included), `paid` (backed + instant: what arrived),
  * `backed`, `instant`, `queued`, `refused` (count), the tickets queued, and
- * when the first payout and the first unbacked payout landed (wall ms).
+ * when the first payout and the first unbacked payout landed (wall ms), and
+ * `deposited`: what the playbook's own deposits put in (a thief's stake).
  */
 export function totals(steps) {
-  const t = { ordered: 0n, paid: 0n, backed: 0n, instant: 0n, queued: 0n, refused: 0, tickets: [], firstPayoutAt: null, firstUnbackedAt: null };
+  const t = { ordered: 0n, paid: 0n, backed: 0n, instant: 0n, queued: 0n, refused: 0, deposited: 0n, tickets: [], firstPayoutAt: null, firstUnbackedAt: null };
   for (const s of steps) {
+    if (s.kind === "deposit" && !s.error) t.deposited += BigInt(s.amount);
     if (s.kind !== "payout") continue;
     t.ordered += BigInt(s.amount);
     if (s.error) {

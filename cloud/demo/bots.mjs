@@ -36,7 +36,7 @@ import { readFileSync } from "node:fs";
 import { key, b58encode } from "../lib/solana.mjs";
 import { readPriceUpdate, PYTH_RECEIVERS } from "../lib/pyth.mjs";
 import { budgetLeft, KIND } from "../lib/quay.mjs";
-import { U64_MAX, VENUES, jsonText } from "./world.mjs";
+import { U64_MAX, VENUES, jsonText, exactUnits } from "./world.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -382,7 +382,7 @@ async function act(world, v, a, s) {
     }
     case "setBudget": {
       const r = await v.transact(k.admin, [c.setBudget({ admin: k.admin.publicKey, budgetMax: a.budgetMax, budgetPerS: a.budgetPerS })]);
-      return done(a.budgetMax === U64_MAX ? `The janitor sets ${v.label}'s own budget back to none` : `The janitor sets ${v.label}'s budget back to ${fmt(a.budgetMax)}, refilling over ${Number(a.budgetMax / (a.budgetPerS || 1n))}s`, r);
+      return done(a.budgetMax === U64_MAX ? `The janitor sets ${v.label}'s own budget back to none` : `The janitor sets ${v.label}'s budget back to ${fmt(a.budgetMax)}, refilling over ${a.budgetMax / (a.budgetPerS || 1n)}s`, r);
     }
     case "newEventMarket": {
       const id = s.marketCount;
@@ -411,7 +411,8 @@ async function act(world, v, a, s) {
   }
 }
 
-const fmt = (raw) => `${(Number(raw) / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 })} USDC`;
+/** USDC to the base unit, as the playbooks and the site write it. */
+const fmt = (raw) => `${exactUnits(raw, 6)} USDC`;
 
 // --- the faucet ---------------------------------------------------------------------
 
@@ -439,7 +440,8 @@ export class Faucet {
     this.last.set(who, nowMs);
     try {
       const r = await this.world.fund(who, { usdc: this.usdc, lamports: this.lamports });
-      return { signature: r.signature, usdc: this.usdc, sol: Number(this.lamports) / 1e9, tokens: r.tokens };
+      // `sol` for reading, `lamports` exact (a decimal string in JSON).
+      return { signature: r.signature, usdc: this.usdc, sol: Number(this.lamports) / 1e9, lamports: this.lamports, tokens: r.tokens };
     } catch (e) {
       this.last.delete(who);
       throw e;

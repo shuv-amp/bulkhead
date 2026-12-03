@@ -11,7 +11,7 @@
 // mainnet). Keys are read from the file paths the config names and are never
 // logged.
 
-import { Rpc, key, findPda, concat, u64le, b58encode, IDS, SYSVAR_OWNER, TOKEN_PROGRAM_IDS, decodeProtocol, decodeVault } from "../lib/solana.mjs";
+import { Rpc, key, findPda, concat, u8, u32le, u64le, b58encode, IDS, SYSVAR_OWNER, TOKEN_PROGRAM_IDS, decodeProtocol, decodeVault } from "../lib/solana.mjs";
 import { Keypair, send } from "../lib/signer.mjs";
 import { attestLocal } from "../lib/limits.mjs";
 import { QuayClient, decodeVenue, decodeMarket, decodeTrader, decodeOutcome, budgetLeft, KIND, STATUS } from "../lib/quay.mjs";
@@ -44,6 +44,21 @@ export function describeError(err) {
   }
   if (typeof inner === "string") return { name: inner, instruction: ie[0] };
   return { name: typeof err === "string" ? err : JSON.stringify(err) };
+}
+
+/**
+ * A base-unit amount written out exactly, in BigInt: thousands grouped with
+ * commas, the fraction kept to the last non-zero digit (10,043.673437, 1.7,
+ * 20,000). No float anywhere: the site shows the same figures, to the unit.
+ */
+export function exactUnits(raw, decimals = 6) {
+  const v = BigInt(raw);
+  const neg = v < 0n;
+  const a = neg ? -v : v;
+  const unit = 10n ** BigInt(decimals);
+  const whole = (a / unit).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const frac = decimals > 0 ? (a % unit).toString().padStart(decimals, "0").replace(/0+$/, "") : "";
+  return `${neg ? "-" : ""}${whole}${frac ? `.${frac}` : ""}`;
 }
 
 /** JSON with BigInt as decimal strings: amounts are u64 and lose digits as numbers. */
@@ -128,7 +143,7 @@ export class World {
   createAtaIx(payer, owner, ata) {
     return {
       programId: key(ATA_PROGRAM),
-      data: Uint8Array.of(1), // CreateIdempotent: a second faucet visit is not an error
+      data: u8(1), // CreateIdempotent: a second faucet visit is not an error
       accounts: [
         { pubkey: key(payer), signer: true, writable: true }, { pubkey: key(ata), writable: true }, { pubkey: key(owner) },
         { pubkey: key(this.mint) }, { pubkey: IDS.system }, { pubkey: key(this.tokenProgram) },
@@ -138,22 +153,20 @@ export class World {
   mintToIx(to, amount) {
     return {
       programId: key(this.tokenProgram),
-      data: concat(Uint8Array.of(7), u64le(amount)),
+      data: concat(u8(7), u64le(amount)), // MintTo
       accounts: [{ pubkey: key(this.mint), writable: true }, { pubkey: key(to), writable: true }, { pubkey: this.keys.mintAuthority.publicKey, signer: true }],
     };
   }
   transferIx(from, to, owner, amount) {
     return {
       programId: key(this.tokenProgram),
-      data: concat(Uint8Array.of(12), u64le(amount), Uint8Array.of(this.decimals)), // TransferChecked
+      data: concat(u8(12), u64le(amount), u8(this.decimals)), // TransferChecked
       accounts: [{ pubkey: key(from), writable: true }, { pubkey: key(this.mint) }, { pubkey: key(to), writable: true }, { pubkey: key(owner), signer: true }],
     };
   }
   solTransferIx(from, to, lamports) {
-    const d = new Uint8Array(12);
-    new DataView(d.buffer).setUint32(0, 2, true);
-    new DataView(d.buffer).setBigUint64(4, BigInt(lamports), true);
-    return { programId: IDS.system, data: d, accounts: [{ pubkey: key(from), signer: true, writable: true }, { pubkey: key(to), writable: true }] };
+    // System program Transfer (2): a u32 tag, then the lamports.
+    return { programId: IDS.system, data: concat(u32le(2), u64le(lamports)), accounts: [{ pubkey: key(from), signer: true, writable: true }, { pubkey: key(to), writable: true }] };
   }
 
   /**

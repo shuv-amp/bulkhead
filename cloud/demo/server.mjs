@@ -30,7 +30,29 @@
 //
 // The config is one JSON file, checked before anything runs (`loadConfig`):
 // an unknown setting, a wrong type or a key given as a value instead of a
-// file path refuses the start. Before it reads anything else the service asks
+// file path refuses the start. Its settings (SHAPE below has every one):
+//
+//   cluster        "devnet" or "localnet"; the RPC's genesis hash must agree
+//   rpc            the endpoint the service reads, sends and proxies to
+//   listen         { host (default 127.0.0.1), port }
+//   siteOrigins    the site's origins, for CORS (scheme://host[:port])
+//   trustProxy     false by default. Behind a reverse proxy (the site's host
+//                  forwarding /api/*), every request arrives from the proxy's
+//                  address: without trustProxy every visitor shares that one
+//                  address and the per-IP limits become one global limit. With
+//                  it, the client is the last X-Forwarded-For entry, the one
+//                  the proxy appended. Set it only behind a proxy: exposed
+//                  directly, a client could name any address it likes there.
+//   vaultProgram, mint, tokenProgram, houseTokens, venues { plain, bulkhead:
+//                  { program, pool, budgetMax, budgetPerS } }, pyth { account,
+//                  feedId }: the venues as deployed
+//   keys           file paths of the payer, admin, oracle, resolver, house and
+//                  mint authority keys, and of two guardian keys
+//   guardianLog    the path of the guardian's log (its JSON lines), optional:
+//                  with it, a theft's `done.freeze` says which rule froze the
+//                  venue (`rule`: "price watch" or "outflow") and why (`reason`)
+//   keeper, faucet, playbook, theft, limits, eventPrice, eventMaxAgeS,
+//   thiefLamports, marketNames, traceFile, historyFile: see DEFAULTS Before it reads anything else the service asks
 // the RPC for its genesis hash and refuses mainnet (and any cluster other than
 // the one configured), as the guardian's cluster check does.
 //
@@ -74,7 +96,7 @@ const SHAPE = {
   playbook: { stake: "u64", piece: "u64", falsePriceMultiple: "u64", stopAfterUnpaid: "count" },
   theft: { freezeWaitS: "seconds", cancelWaitS: "seconds", janitorWaitS: "seconds" },
   limits: { rpcPerS: "rate", rpcBurst: "count", readPerS: "rate", readBurst: "count", faucetPerHour: "count", robPerHour: "count" },
-  traceFile: "string", historyFile: "string",
+  traceFile: "string", historyFile: "string", guardianLog: "string",
 };
 const VENUE_SHAPE = { program: "address", pool: "u64", budgetMax: "u64", budgetPerS: "u64" };
 const REQUIRED = ["cluster", "rpc", "listen", "vaultProgram", "mint", "venues", "keys", "pyth"];
@@ -184,6 +206,28 @@ export function loadConfig(raw) {
   for (const k of ["keeper", "faucet", "theft", "limits", "marketNames", "playbook"]) merged[k] = { ...DEFAULTS[k], ...(c[k] ?? {}) };
   merged.listen = { host: "127.0.0.1", ...c.listen };
   return merged;
+}
+
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
+const localOrigin = (o) => {
+  try {
+    return LOOPBACK_HOSTS.has(new URL(o).hostname.replace(/^\[|\]$/g, ""));
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * A warning for the start, or null: a service on a loopback address serving
+ * a site that is not on this machine sits behind a proxy, and with
+ * `trustProxy` off every visitor is the proxy's one address to the limits.
+ */
+export function proxyWarning(cfg) {
+  const host = cfg.listen?.host ?? "127.0.0.1";
+  if (!LOOPBACK_HOSTS.has(host) || cfg.trustProxy) return null;
+  const remote = (cfg.siteOrigins ?? []).filter((o) => !localOrigin(o));
+  if (!remote.length) return null;
+  return `listening on ${host} for ${remote.join(", ")} with trustProxy off: behind a reverse proxy every visitor arrives from the proxy's address, so the per-IP limits act as one limit for everyone. Set trustProxy to true if a proxy forwards /api/* here`;
 }
 
 /**
@@ -325,7 +369,7 @@ export function historyEntry(theft) {
   const done = theft.events.find((e) => e.type === "done")?.totals ?? null;
   return {
     id: theft.id, venue: theft.venue, key: theft.key, variant: theft.variant, startedAt: theft.startedAt, endedAt: theft.endedAt,
-    totals: done && { ordered: done.ordered, paid: done.paid, backed: done.backed, instant: done.instant, queued: done.queued, cancelled: done.cancelled, frozenAfterMs: done.frozenAfterMs, vaultBefore: done.vaultBefore, vaultAfter: done.vaultAfter },
+    totals: done && { ordered: done.ordered, paid: done.paid, stolen: done.stolen ?? null, backed: done.backed, instant: done.instant, queued: done.queued, cancelled: done.cancelled, frozenAfterMs: done.frozenAfterMs, vaultBefore: done.vaultBefore, vaultAfter: done.vaultAfter, rule: done.freeze?.rule ?? null },
     signatures: theft.events.filter((e) => e.type === "step" && e.signature).map((e) => e.signature),
     janitor: theft.events.filter((e) => e.type === "janitor" && e.signature).map((e) => e.signature),
     error: theft.events.find((e) => e.type === "error")?.error ?? null,
@@ -355,14 +399,19 @@ export class History {
       renameSync(`${this.file}.tmp`, this.file);
     }
   }
-  /** Per venue: how many thefts, and what they paid out. */
+  /**
+   * Per venue: how many thefts, what they paid out (`paid`, the thieves'
+   * own stakes included) and what was taken from the venue (`stolen`, the
+   * stakes left out). A theft recorded before `stolen` existed counts 0 there.
+   */
   summary() {
     const out = {};
-    for (const v of VENUES) out[v] = { thefts: 0, paid: 0n };
+    for (const v of VENUES) out[v] = { thefts: 0, paid: 0n, stolen: 0n };
     for (const h of this.items) {
       if (!out[h.venue]) continue;
       out[h.venue].thefts += 1;
       out[h.venue].paid += BigInt(h.totals?.paid ?? 0);
+      out[h.venue].stolen += BigInt(h.totals?.stolen ?? 0);
     }
     return out;
   }
@@ -666,7 +715,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const keeper = new PriceKeeper(world, { pyth: cfg.pyth, everyS: cfg.keeper.everyS, eventPrice: cfg.eventPrice, maxPythAgeS: cfg.keeper.maxPythAgeS, log }).start();
   const faucet = new Faucet(world, cfg.faucet);
   const history = new History(cfg.historyFile ?? null);
-  const desk = new TheftDesk((venue, key, opts) => runTheft(world, venue, key, { keeper, opts: { ...cfg.playbook, ...opts }, ...cfg.theft }), { onFinish: (t) => history.add(historyEntry(t)) });
+  const desk = new TheftDesk((venue, key, opts) => runTheft(world, venue, key, { keeper, opts: { ...cfg.playbook, ...opts }, ...cfg.theft, guardianLog: cfg.guardianLog ?? null }), { onFinish: (t) => history.add(historyEntry(t)) });
   const worldCached = cached(() => worldInfo(world, cfg.cluster), 5_000);
   const stateCached = cached(() => stateInfo(world, history), 1_000);
   const forwardRpc = async (text) => {
@@ -677,6 +726,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   setInterval(() => limiter.prune(), 60_000).unref();
   const app = createApp({ cfg, world: worldCached, state: stateCached, faucet: (o) => faucet.give(o), desk, history, forwardRpc, traceFile: cfg.traceFile ?? null, log, limiter });
   const server = createServer(app);
+  const proxy = proxyWarning(cfg);
+  if (proxy) log({ level: "warn", msg: proxy });
+  if (cfg.guardianLog && !existsSync(cfg.guardianLog)) log({ level: "warn", msg: "config.guardianLog names no file yet: a theft's done.freeze says which rule froze it only once the guardian writes there" });
   server.listen(cfg.listen.port, cfg.listen.host, () => {
     log({ msg: "listening", cluster: cfg.cluster, at: `http://${cfg.listen.host}:${server.address().port}/api/`, plain: world.venues.plain.program, bulkhead: world.venues.bulkhead.program, protocol: b58encode(world.vc.protocol) });
   });

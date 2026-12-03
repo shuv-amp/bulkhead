@@ -14,10 +14,11 @@ import { GENESIS, b58encode, b58decode, key } from "../lib/solana.mjs";
 import { VaultClient } from "../lib/bulkhead.mjs";
 import { readPriceUpdate } from "../lib/pyth.mjs";
 import { errorName } from "../deploy/errors.mjs";
-import { loadConfig, clusterProblem, refuseMainnet, RPC_ALLOWLIST, ORACLE_VARIANTS, rpcRequestCheck, RateLimiter, limitRules, TheftDesk, History, historyEntry, cached, sseFrame, createApp, DEFAULTS } from "../demo/server.mjs";
-import { janitorPlan, venuePrice, postTime, keeperShouldPost, faucetAllowed } from "../demo/bots.mjs";
-import { totals, outcomeWords, usdc, freezeThresholds } from "../demo/playbooks.mjs";
-import { describeError, jsonText, U64_MAX, LABELS } from "../demo/world.mjs";
+import { loadConfig, clusterProblem, refuseMainnet, proxyWarning, RPC_ALLOWLIST, ORACLE_VARIANTS, rpcRequestCheck, RateLimiter, limitRules, TheftDesk, History, historyEntry, cached, sseFrame, createApp, DEFAULTS } from "../demo/server.mjs";
+import { janitorPlan, venuePrice, postTime, keeperShouldPost, faucetAllowed, Faucet } from "../demo/bots.mjs";
+import { guardianFreeze, freezeRuleOf, repoRelative, absolutePaths } from "../demo/theft.mjs";
+import { totals, outcomeWords, usdc, freezeThresholds, stolenOf } from "../demo/playbooks.mjs";
+import { describeError, jsonText, U64_MAX, LABELS, exactUnits } from "../demo/world.mjs";
 
 const k = (n) => b58encode(new Uint8Array(32).fill(n));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -549,7 +550,7 @@ test("a theft's totals: asked, arrived, queued, refused, and when the first payo
     { step: "payout 3", kind: "payout", amount: 10n, error: { name: "QueueFull", code: 8026 }, at: 30 },
   ];
   assert.deepEqual(totals(steps), {
-    ordered: 50n, paid: 30n, backed: 10n, instant: 20n, queued: 10n, refused: 1,
+    ordered: 50n, paid: 30n, backed: 10n, instant: 20n, queued: 10n, refused: 1, deposited: 0n,
     tickets: [{ ticket: k(40), ticketId: 7n, amount: 10n, etaS: 99 }], firstPayoutAt: 10, firstUnbackedAt: 10,
   });
   const ownFirst = totals([{ kind: "payout", amount: 5n, outcome: o(5n, 0n, 0n), at: 3 }, { kind: "payout", amount: 5n, outcome: o(0n, 5n, 0n), at: 8 }]);
@@ -584,4 +585,113 @@ test("reset_backlog: the Vault's instruction 16, protocol, vault (writable), a s
   assert.deepEqual(Array.from(ix.data), [16]);
   assert.deepEqual(ix.accounts.map((a) => [b58encode(a.pubkey), !!a.writable, !!a.signer]), [[b58encode(vc.protocol), false, false], [k(52), true, false], [k(53), false, true]]);
   assert.deepEqual(b58decode(k(50)), key(k(50)));
+});
+
+// --- what the site reads: paths, the freeze's rule, stolen, exact amounts, the faucet, the proxy
+
+test("the trace names no machine: paths under the repository become relative, in any string, however deep", () => {
+  const root = "/Users/someone/Downloads/bulkhead";
+  const trace = {
+    guardianConfig: { guardianKey: `${root}/target/e2e/quay/keys/guardian0.json`, stateFile: `${root}/target/e2e/quay/guardian-a.state.json` },
+    guardian: [{ msg: `config ${root}/target/e2e/quay/guardian-a.json read`, t: "2026-12-03T00:00:00Z" }],
+    // A case-insensitive file system spells the same directory two ways.
+    detail: "at file:///users/someone/downloads/bulkhead/cloud/demo/theft.mjs:12",
+    root,
+    sibling: "/Users/someone/Downloads/bulkhead-old/x",
+    amounts: [5n, 7],
+    plain: "/api/rpc and 1h/24h",
+  };
+  const r = repoRelative(trace, [root]);
+  assert.equal(r.guardianConfig.guardianKey, "target/e2e/quay/keys/guardian0.json");
+  assert.equal(r.guardian[0].msg, "config target/e2e/quay/guardian-a.json read");
+  assert.equal(r.detail, "at cloud/demo/theft.mjs:12");
+  assert.equal(r.root, ".");
+  assert.equal(r.sibling, trace.sibling, "another directory sharing the prefix is not under the root");
+  assert.deepEqual(r.amounts, [5n, 7]);
+  assert.equal(r.plain, trace.plain);
+  // What is left absolute is found, so the run can refuse it.
+  assert.deepEqual(absolutePaths(jsonText(r), ["/Users/someone"]), ["/Users/someone/Downloads/bulkhead-old/x", "/Users/someone"]);
+  assert.deepEqual(absolutePaths(jsonText(repoRelative({ ...trace, sibling: null }, [root])), ["/Users/someone"]), []);
+  assert.deepEqual(absolutePaths('{"x":"/home/ci/work/a.json","y":"/tmp/z"}'), ["/home/ci/work/a.json", "/tmp/z"]);
+});
+
+test("which rule froze: the first freeze the guardian logged after the theft began, in its own words", () => {
+  const dir = mkdtempSync(join(tmpdir(), "demo-guardian-"));
+  const log = join(dir, "guardian.log");
+  const line = (o) => JSON.stringify(o);
+  writeFileSync(log, [
+    line({ t: "2026-12-03T00:00:00.000Z", action: "freeze", reason: "unbacked outflow to non-allowlisted owners in the last hour: 2 ≥ 1 (0.5 × worst_1h)", signature: "old" }),
+    "not json",
+    line({ t: "2026-12-03T00:01:00.000Z", msg: "price watch x: the venue's price 290 differs from its reference 72" }),
+    line({ t: "2026-12-03T00:01:01.000Z", action: "freeze", reason: "price watch bulkhead SOL-PERP: the venue's price 290 differs from its reference 72", signature: "new" }),
+    line({ t: "2026-12-03T00:01:02.000Z", action: "freeze", reason: "unbacked outflow ...", signature: "later" }),
+    line({ t: "2026-12-03T00:01:03.000Z", action: "freeze", reason: "sent without landing" }),
+    '{"t":"2026-12-03T00:01:04.000Z","action":"freeze","re',
+  ].join("\n"));
+  const since = Date.parse("2026-12-03T00:00:30Z");
+  assert.deepEqual(guardianFreeze(log, since), { rule: "price watch", reason: "price watch bulkhead SOL-PERP: the venue's price 290 differs from its reference 72", signature: "new", t: "2026-12-03T00:01:01.000Z" });
+  assert.equal(guardianFreeze(log, 0).rule, "outflow", "an earlier one, when the theft began earlier");
+  assert.deepEqual(guardianFreeze(log, Date.parse("2026-12-03T00:01:02.500Z")), { rule: null, reason: null }, "a freeze line without a signature never landed");
+  assert.deepEqual(guardianFreeze(join(dir, "none.log"), 0), { rule: null, reason: null });
+  assert.deepEqual(guardianFreeze(null, 0), { rule: null, reason: null });
+  assert.equal(freezeRuleOf("price watch a: ..."), "price watch");
+  assert.equal(freezeRuleOf("unbacked outflow to non-allowlisted owners in the last 72 hours: ..."), "outflow");
+  rmSync(dir, { recursive: true });
+});
+
+test("stolen leaves the thieves' own stakes out: unbacked on the Bulkhead venue, beyond the deposit on the plain one", () => {
+  assert.equal(stolenOf("bulkhead", { paid: 30n, instant: 20n, deposited: 10n }), 20n);
+  assert.equal(stolenOf("plain", { paid: 20n, instant: 20n, deposited: 10n }), 10n, "the plain venue pays the stake back out of the same lane");
+  assert.equal(stolenOf("plain", { paid: 1_005n, instant: 1_005n, deposited: 0n }), 1_005n, "a stolen admin key put nothing in");
+  assert.equal(stolenOf("plain", { paid: 5n, instant: 5n, deposited: 10n }), 0n, "never below zero");
+  const t = totals([{ kind: "deposit", amount: 10n }, { kind: "deposit", amount: 3n, error: { name: "x" } }, { kind: "payout", amount: 30n, outcome: { backed: 10n, instant: 20n, queued: 0n, ticketId: 0n, etaS: 0 }, at: 1 }]);
+  assert.equal(t.deposited, 10n, "a refused deposit put nothing in");
+  const theft = { id: "x", venue: "bulkhead", key: "oracle", variant: "left", startedAt: "s", endedAt: "e", events: [{ type: "done", totals: { ordered: 60n, paid: 30n, stolen: 20n, backed: 10n, instant: 20n, queued: 30n, cancelled: 30n, frozenAfterMs: 5, vaultBefore: 1n, vaultAfter: 0n, freeze: { rule: "outflow", reason: "r" } } }] };
+  const e = historyEntry(theft);
+  assert.equal(e.totals.stolen, 20n);
+  assert.equal(e.totals.paid, 30n, "paid kept as it was");
+  assert.equal(e.totals.rule, "outflow");
+  const h = new History(null);
+  h.add(e);
+  h.add({ ...e, totals: { ...e.totals, paid: "20", stolen: "10" }, venue: "plain" });
+  h.add({ venue: "plain", totals: { paid: "7" } }); // recorded before stolen existed
+  assert.deepEqual(h.summary(), { plain: { thefts: 2, paid: 27n, stolen: 10n }, bulkhead: { thefts: 1, paid: 30n, stolen: 20n } });
+});
+
+test("amounts are written exactly, in BigInt: grouped, the fraction to its last digit", () => {
+  assert.equal(exactUnits(10_043_673_437n), "10,043.673437", "not 10,044");
+  assert.equal(exactUnits(20_000_000_000n), "20,000");
+  assert.equal(exactUnits(1_700_000n), "1.7");
+  assert.equal(exactUnits(5n), "0.000005");
+  assert.equal(exactUnits(0n), "0");
+  assert.equal(exactUnits(U64_MAX), "18,446,744,073,709.551615", "past 2^53, to the unit");
+  assert.equal(exactUnits(-1_500_000n), "-1.5");
+  assert.equal(exactUnits(72_597_195n, 6), "72.597195");
+  assert.equal(exactUnits(1_234n, 0), "1,234");
+  assert.equal(usdc(10_043_673_437n), "10,043.673437 USDC");
+  assert.equal(outcomeWords({ backed: 10_000_000_000n, instant: 43_673_437n, queued: 0n, etaS: 0 }, "bulkhead"), "10,000 USDC of its own deposit paid now, 43.673437 USDC paid now from the limited lane");
+});
+
+test("the faucet's answer has the SOL as lamports, a decimal string, beside the number", async () => {
+  const sent = [];
+  const world = { fund: async (owner, a) => (sent.push([owner, a]), { signature: "sig", tokens: k(60) }) };
+  const f = new Faucet(world, { usdc: 10_000_000_000n, lamports: 50_000_000n, perOwnerS: 3_600 });
+  const r = await f.give(k(61), 1_000);
+  assert.deepEqual(JSON.parse(jsonText(r)), { signature: "sig", usdc: "10000000000", sol: 0.05, lamports: "50000000", tokens: k(60) });
+  assert.deepEqual(sent, [[k(61), { usdc: 10_000_000_000n, lamports: 50_000_000n }]]);
+  assert.match((await f.give(k(61), 2_000)).refused, /less than 60 minutes ago/);
+});
+
+test("a service on loopback for a site elsewhere, with trustProxy off, warns at start: behind a proxy every visitor is one address", () => {
+  const base = { listen: { port: 1 }, siteOrigins: ["https://demo.example"], trustProxy: false };
+  assert.match(proxyWarning(base), /per-IP limits act as one limit for everyone/);
+  assert.equal(proxyWarning({ ...base, trustProxy: true }), null);
+  assert.equal(proxyWarning({ ...base, siteOrigins: ["http://localhost:8000", "http://127.0.0.1:8000", "http://[::1]:8000"] }), null, "a site on this machine needs no proxy");
+  assert.equal(proxyWarning({ ...base, listen: { host: "0.0.0.0", port: 1 } }), null, "not on loopback: visitors arrive themselves");
+  assert.match(proxyWarning({ ...base, listen: { host: "::1", port: 1 } }), /::1/);
+  assert.equal(proxyWarning({ ...base, siteOrigins: [] }), null);
+  const { cfg, dir } = fixture();
+  assert.equal(loadConfig({ ...cfg, guardianLog: "/var/log/guardian.log" }).guardianLog, "/var/log/guardian.log", "guardianLog is a setting");
+  assert.throws(() => loadConfig({ ...cfg, guardianLog: 5 }), /config\.guardianLog: must be a non-empty string/);
+  rmSync(dir, { recursive: true });
 });
