@@ -23,6 +23,6 @@ git archive --format=tar HEAD | docker run --rm -i --platform linux/amd64 "$IMAG
     apt-get install -y -qq python3 >&2
   fi
   scripts/build-programs.sh >&2
-  tar -c -C target/deploy bulkhead_floor.so bulkhead_vault.so bulkhead_harbor.so
+  tar -c -C target/deploy bulkhead_floor.so bulkhead_vault.so bulkhead_harbor.so bulkhead_quay.so
 ' | tar -x -C "$OUT"
 (cd "$OUT" && sha256sum ./*.so 2>/dev/null || shasum -a 256 ./*.so) | tee "$OUT/SHA256SUMS"

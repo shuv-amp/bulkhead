@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // A zero-dependency loader-v3 deployer and verifier. It uses only
-// sendTransaction, getSignatureStatuses, getLatestBlockhash,
+// sendTransaction, getSignatureStatuses, getLatestBlockhash, getSlot,
 // getMinimumBalanceForRentExemption and getProgramAccounts, so it keeps working
 // when an RPC endpoint's account reads (getAccountInfo) are unavailable, which
 // is what stopped the Solana CLI on public devnet on 27 Sep 2026.
@@ -108,6 +108,28 @@ async function writeAll(rpc, payer, buffer, bytes) {
   if (todo.length) throw new Error(`${todo.length} chunks never confirmed`);
 }
 
+/**
+ * Loader-v3 makes a program callable from the slot after the one it was
+ * deployed in. A transaction that calls it in the deployment's own slot fails
+ * ("Unsupported program id" in simulation, "Program is not deployed" on
+ * chain), and a deployer that has just seen its deployment confirmed is still
+ * in that slot about one time in three on a local validator. Waits until the
+ * confirmed slot has passed the deployment's, and returns that slot.
+ */
+export async function callableAfter(rpc, signature, { pollMs = 100, timeoutMs = 30_000, pause = sleep, now = Date.now } = {}) {
+  const status = (await rpc.call("getSignatureStatuses", [[signature]])).value[0];
+  if (!status) throw new Error(`the deployment ${signature} has no status on this node`);
+  if (status.err) throw new Error(`the deployment ${signature} failed: ${JSON.stringify(status.err)}`);
+  const end = now() + timeoutMs;
+  for (;;) {
+    const slot = await rpc.call("getSlot", [{ commitment: "confirmed" }]);
+    if (slot > status.slot) return slot;
+    if (now() >= end) throw new Error(`the confirmed slot is still ${slot} after ${timeoutMs} ms: the program deployed in slot ${status.slot} is not callable yet`);
+    await pause(pollMs);
+  }
+}
+
+/** Deploys `bytes` at `program`'s address and returns once the program can be called. */
 export async function deployProgram(rpc, payer, program, bytes) {
   const [programdata] = await findPda([program.publicKey], IDS.loaderV3);
   const buffer = Keypair.generate();
@@ -122,6 +144,7 @@ export async function deployProgram(rpc, payer, program, bytes) {
     deployWithMaxDataLen(payer.publicKey, programdata, program.publicKey, buffer.publicKey, payer.publicKey, bytes.length),
   ], [program], { skipPreflight: true });
   console.log(`   deployed ${program.address}: ${sig}`);
+  await callableAfter(rpc, sig);
   return sig;
 }
 

@@ -7,7 +7,17 @@
 [advisories]
 unmaintained = "all"
 yanked = "deny"
-ignore = []
+ignore = [
+  # curve25519-dalek 4.1.3, under solana-address. In 4.0.0-4.1.3 the AVX-512
+  # backend exists only in a nightly build and is chosen at run time on an
+  # x86_64 CPU that has it. The root workspace builds on stable 1.92.0
+  # (rust-toolchain.toml) and for sBPF, where the on-curve check is a syscall.
+  # fuzz/ does build on nightly: there the crate is reached only through
+  # solana-address's on-curve check (CompressedEdwardsY::decompress), which
+  # multiplies no point by a scalar. Fixed in 5.1.0 only; solana-address 2.x
+  # needs 4.x. Remove when it moves.
+  { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 AVX-512 scalar multiplication: nightly-only backend; stable and sBPF builds here, and fuzz/ only decompresses points; no fixed 4.x" },
+]
 
 [licenses]
 allow = [
