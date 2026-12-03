@@ -26,6 +26,10 @@ const URGENT_WARNINGS = [
   /sustained drip/,
   // Payouts to owners first seen on chain minutes before (freshRecipientCheck).
   /unbacked outflow to fresh recipients/,
+  // A price watch that cannot see, or a venue price far from its reference
+  // while the protocol is already frozen (priceWatchCheck).
+  /^price watch .+ is blind/,
+  /^price watch .+ differs from its reference/,
   /ingest lagging/,
   /RPC endpoint is (behind|missing recent transactions)/,
   /no 72-hour figure/,

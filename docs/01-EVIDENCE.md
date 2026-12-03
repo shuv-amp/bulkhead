@@ -94,6 +94,8 @@ Source: solgov's public API (`https://api.solgov.xyz/api/state`), a Colosseum Fr
 | Dean Little's abort binary: 136 bytes, `e_machine 0xF7`, `e_flags 3` (v3) | measured | our read of `deploy/sbpf-asm-abort.so` |
 
 | On-chain status, queried 26–27 Sep 2026 (`getAccountInfo` on the feature accounts): sBPF v3 deployment active on **mainnet since slot 428,976,000** and on devnet since slot 461,808,000; **SIMD-0500 not active** on either; mainnet and devnet run Agave 4.3.0 | measured | public RPC; feature ids in agave `feature-set/src/lib.rs` |
+| The same read on 2 Dec 2026, Helius and the public RPC agreeing: **SIMD-0500 is active on devnet since slot 528,768,000**, the first slot of epoch 1224 (2 Dec 2026, 19:22:55 UTC). **Not active on mainnet**: the feature's address holds 0.01 SOL there but belongs to the System program and has no data, so it is not a feature account yet | measured | Helius and public RPC; `tools/floor_check.py` prints it for the cluster it queries |
+| Slots are no longer 400 ms: 0.215 s on mainnet and 0.239 s on devnet, averaged over the 20,000,000 slots before 2 Dec 2026 (`getBlockTime` at both ends). A delay counted in slots shrinks with them; Vault and Floor count seconds of the cluster clock | measured | Helius RPC |
 | SIMD-0500's feature: `disable_sbpf_v0_v1_v2_deployment` (`B8JJXCy5amZyWG9r7EnUYLwzXSXTxG7GZ1qZ1qggo83g`); a v3 ELF has `e_flags == 3` exactly (`e_flags 4` decodes to an unenabled V4; agave's `max_sbpf_version` is V3) | measured | agave `syscalls/src/lib.rs`, solana-sbpf `get_sbpf_version` |
 | **Loader-v4 was abandoned**: its feature id is `LoaderV4WasAbandoned11111111111111111111111` | measured | agave `feature-set/src/lib.rs` |
 
@@ -157,6 +159,8 @@ The time for half a vault to leave with nobody responding at all is **9 days** (
 | veto's "Hold" (Arlencho, Solana Mobile hackathon, merged 25 Sep 2026) | A single-owner vault for agent spending: withdrawals over a daily limit, to a new address or above 25% of the balance wait 1–3 days; tightening is instant, loosening waits; a guardian stops pending withdrawals and can recover funds to a preset safe address | The same instincts at wallet level. It protects one owner, so there is no per-depositor backed lane; the delay is configurable; instant recovery to a safe address is the exit Bulkhead's lifeboat deliberately delays (D7). |
 | Hexagate GateSigner (Chainalysis) | Simulates multisig proposals, including Squads, before signers approve; can auto-deny risky ones | Signing layer, like Blockaid Cosigner: prevents what its policy recognizes and trusts its operator. Complementary: it guards the signing, Bulkhead bounds what a signed action can take. |
 | alizeeshan1234/solana-circuit-breaker (Apr 2026, 0 stars) | CPI-called outflow windows, auto-trip, a configurable delay for loosening single-transaction limits | Advisory (the protocol must keep calling it); no custody; the delay is configurable |
+| dYdX v4 withdrawal rate limits (reported, from its documentation; read 3 Dec 2026) | "As a default setting, withdrawals of USDC are rate limited, shared by both routes": "the greater of $1M or 1% of USDC TVL per hour, and the greater of $10M or 10% of TVL per 24 hours"; "Withdrawals to Noble and to Injective count against the same limits"; "A withdrawal over the limit is rejected"; "These rate limit parameters can be updated by governance" | Not on Solana. It limits every USDC withdrawal, an owner's own deposit included (the page draws no distinction), and refuses what is over the limit rather than queueing it. Its parameters are governance's to change; the page states no delay for that |
+| Phoenix's withdrawal budget (reported, from its documentation; read 3 Dec 2026) | "Phoenix limits exchange-wide withdrawals with a global withdrawal budget"; "Maximum shared withdrawal budget" 2,000,000 USDC, "Budget replenishment per slot" 450 USDC ("Withdrawal settings as of November 12, 2026"); USDC withdrawals beyond it "can enter the queue", processed "in FIFO order as the budget replenishes" | An in-protocol budget on every withdrawal, an owner's own deposit included. Who can change it, and with what delay, is not documented there. It is on Solana |
 
 ## 9. Project 0 (marginfi v2): a strong in-protocol design, and what it can't do
 
@@ -210,3 +214,37 @@ Accessed 4–5 Nov 2026. No root-cause post-mortem had been published; the intru
 **How we say it:** "Binance's withdrawal limits lived above its signer; the attackers took the signer and went around them. Bulkhead's limit is where the money is: a signer that does whatever the attacker wants still gets what the program allows." The Solana leg was 1.5% of the loss, and Bulkhead is Solana-only.
 **How we never say it:** "Bulkhead would have saved Binance." An exchange is not who it is built for, and BTC, ETH, Tron and XRP are out of its reach.
 
+## 11. Ostium, 15 July 2026 (a stolen oracle key)
+
+Accessed 3 Dec 2026. A perpetuals venue on Arbitrum, settled in USDC. The root cause below is as reported by others; the venue's own account is not cited here. Used in `19 §6`, which tests the same class of key on Quay.
+
+| Fact | Label | Exact text or figure | Source |
+|---|---|---|---|
+| Date | reported | "Ostium paused trading on Wednesday after blockchain security firm Blockaid flagged that an attacker exploited its OLP vault on Arbitrum" (published 15 Jul 2026) | The Block |
+| Loss | reported | "roughly $18 million in USDC" (The Block, after Blockaid); "an estimated $23.75 million worth of the USDC stablecoin" (Galaxy Research). Between about $18M and $24M | The Block; Galaxy Research |
+| How it left | reported | "a sequence of eight transactions in which funds left Ostium's OLP vault"; the largest "was executed in a single atomic batch that looped through open-and-close cycles" | Galaxy Research |
+| What was used | reported | the attacker "used a registered PriceUpKeep forwarder and future-dated authorized oracle reports to create artificial trade profit" (Blockaid, quoted); "An attacker who held both an authorized oracle-signer key and a registered PriceUpKeep forwarder" | The Block (Blockaid); Galaxy Research |
+| Response | reported | "We have paused all trading. The team is investigating." (Ostium, quoted) | The Block |
+
+**How we say it:** "A stolen oracle key mints profit that the venue's own books then owe. Under Bulkhead that profit is unbacked, so it leaves at the limiter's pace, and a trader's own deposit still leaves at once." (`19 §6`, measured on LiteSVM.)
+**How we never say it:** anything about what Ostium should have done, or "Bulkhead would have saved Ostium". Ostium is on Arbitrum, and Bulkhead is Solana-only.
+
+## 12. A calibration replay of one custody account (2 Dec 2026)
+
+`tools/calibrate.py` on the whole history of one USDC token account; the commands, the tool's full output and its assumptions are in `evidence/calibration_2026-12-02.md`. The figures are about Bulkhead's rules applied to real flows, not about the venue.
+
+| Fact | Label | Figure | Source |
+|---|---|---|---|
+| The account | measured | Token account `FKcEb4TdPDTRuMnQDpSEPQBcrm15S73xiUD6Qf8ZLUkq` (USDC); its owner `6ur7v6AXNpnHeEb6xuk7PyezvZ1i5GrgYyWZkNCpzbRz` is a program-derived address and an account of the program `EMBERpYNE6ehWmXymZZS2skiFmCa9V5dp14e1iduM5qy` | `getAccountInfo`, mainnet, 3 Dec 2026 |
+| What that program is | reported | "Ember is the proxy contract between standard Solana USDC and Phoenix collateral"; "USDC moves from your wallet token account into Ember"; "Ember program id: `EMBERpYNE6ehWmXymZZS2skiFmCa9V5dp14e1iduM5qy`" | Phoenix documentation |
+| History replayed | measured | 573,585 successful transactions, 2025-11-18 02:08 UTC to 2026-12-02 20:36 UTC, from the account's first transaction; balance chain with 0 gaps | `calibrate.py fetch` |
+| What would have queued at the defaults | measured | 2 of 349,001 outflow transactions, each 6 h; none refused; the same in both bounds | `calibrate.py replay` |
+| Backed share of outflow volume | measured | 81.40% (owners first seen being paid counted unbacked) to 86.31% (counted backed) | `calibrate.py replay` |
+| Largest unbacked sum, as a share of the capacity base | measured | 2.788% in an hour; 3.248% in a day (3.086% in the second bound) | `calibrate.py replay` |
+| What the `07 §4` rule suggests | measured | 419 / 500 bps, caps 940,069 / 1,121,801 USDC; nothing queues under them | `calibrate.py replay` |
+| Unbacked volume to program-owned addresses | measured | 22.85% (first bound), 15.07% (second) of the unbacked volume | `calibrate.py replay` |
+| The last 60 days, earlier history as warm-up | measured | Nothing queues at the defaults; the rule suggests the defaults | `calibrate.py replay --warmup-days 319.7689` |
+| The same 60 days without the earlier history | measured | 2 queue in the first bound; backed share 69.07% to 90.18% | `evidence/calibration_2026-12-02.md` |
+
+**How we say it:** "Replayed through Bulkhead's rules at the default limits, 2 of the account's 349,001 payout transactions in a year would have waited 6 hours." With the caveats beside it: profit is unbacked by design, a replay is not an integration (no freezes, no prices, a single-mint ledger), and one transaction is read as one net flow.
+**How we never say it:** anything about the venue, its design or its safety; or "the venue would not have noticed Bulkhead". No venue has integrated it.

@@ -10,11 +10,12 @@ unique-local or otherwise non-public address is refused unless
 Reports, for any upgradeable (loader-v3) program:
 - who can upgrade it: nobody (immutable), a single plain key (on the ed25519
   curve), or a program-controlled address (a PDA: a multisig, a DAO, Floor);
-- when it last changed;
-- whether its current binary is sBPF v3, i.e. still deployable after
-  SIMD-0500 (planned for Agave 4.4) disables deploying v0/v1/v2. A program that is not v3
-  can't be patched, stopped-and-restored, or redeployed with its current
-  toolchain once SIMD-0500 is active;
+- when it last changed, from the block time of the deploy slot;
+- whether SIMD-0500, which disables deploying sBPF v0/v1/v2, is active on the
+  cluster queried, and whether the program's current binary is sBPF v3, the
+  only version it leaves deployable. A program that is not v3 can't be
+  patched, stopped-and-restored, or redeployed with its current toolchain
+  where SIMD-0500 is active;
 - the size of its programdata account.
 
 Standard library only. Reads only account headers (RPC `dataSlice`), never a
@@ -25,10 +26,12 @@ from __future__ import annotations
 
 import argparse
 import base64
+import datetime
 import ipaddress
 import json
 import os
 import socket
+import struct
 import sys
 import urllib.error
 import urllib.parse
@@ -39,7 +42,11 @@ sys.path.insert(0, os.path.join(HERE, "..", "reference"))
 import bulkhead_ref as ref  # noqa: E402
 
 LOADER_V3 = "BPFLoaderUpgradeab1e11111111111111111111111"
-SLOT_SECONDS = 0.4
+FEATURE_PROGRAM = "Feature111111111111111111111111111111111111"
+SYSVAR_PROGRAM = "Sysvar1111111111111111111111111111111111111"
+CLOCK = "SysvarC1ock11111111111111111111111111111111"
+# `disable_sbpf_v0_v1_v2_deployment` in agave's feature set.
+SIMD_0500 = "B8JJXCy5amZyWG9r7EnUYLwzXSXTxG7GZ1qZ1qggo83g"
 
 B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
@@ -191,19 +198,49 @@ def rpc(url: str, method: str, params: list):
     return out["result"]
 
 
-def account(url: str, address: str, length: int | None = None):
+def account(url: str, address: str, length: int | None = None, call=rpc):
     cfg = {"encoding": "base64"}
     if length is not None:
         cfg["dataSlice"] = {"offset": 0, "length": length}
-    v = rpc(url, "getAccountInfo", [address, cfg])["value"]
+    v = call(url, "getAccountInfo", [address, cfg])["value"]
     if v is None:
         return None
     v["bytes"] = base64.b64decode(v["data"][0])
     return v
 
 
-def check(program_id: str, url: str) -> dict:
-    prog = account(url, program_id)
+def feature_active_since(acct) -> int | None:
+    """The slot a feature was activated at, or None. A feature account is
+    owned by the Feature program and holds an Option<u64>. An address that
+    only holds lamports, or a feature still waiting for its epoch, is not
+    active."""
+    if acct is None or acct["owner"] != FEATURE_PROGRAM:
+        return None
+    data = acct["bytes"]
+    if len(data) < 9 or data[0] != 1:
+        return None
+    return struct.unpack_from("<Q", data, 1)[0]
+
+
+def clock_time(acct) -> int | None:
+    """The cluster's own clock: `unix_timestamp` of the Clock sysvar."""
+    if acct is None or acct["owner"] != SYSVAR_PROGRAM or len(acct["bytes"]) < 40:
+        return None
+    return struct.unpack_from("<q", acct["bytes"], 32)[0]
+
+
+def block_time(url: str, slot: int, call=rpc) -> int | None:
+    """When a slot's block was produced, or None where the endpoint no longer
+    has it (a node without that history answers with an error or null)."""
+    try:
+        t = call(url, "getBlockTime", [slot])
+    except RuntimeError:
+        return None
+    return t if isinstance(t, int) and not isinstance(t, bool) else None
+
+
+def check(program_id: str, url: str, call=rpc) -> dict:
+    prog = account(url, program_id, call=call)
     if prog is None:
         return {"program": program_id, "error": "account not found"}
     if prog["owner"] != LOADER_V3:
@@ -212,7 +249,7 @@ def check(program_id: str, url: str) -> dict:
     if pd_key is None:
         return {"program": program_id, "error": "malformed program account"}
     programdata = b58encode(pd_key)
-    pd = account(url, programdata, ref.PROGRAMDATA_DATA_OFFSET + 64)
+    pd = account(url, programdata, ref.PROGRAMDATA_DATA_OFFSET + 64, call=call)
     if pd is None:
         # `solana program close` removes the programdata; the program account stays.
         return {"program": program_id, "programdata": programdata, "error": "program closed: its programdata account no longer exists"}
@@ -221,10 +258,16 @@ def check(program_id: str, url: str) -> dict:
         return {"program": program_id, "programdata": programdata, "error": "malformed programdata account"}
     size = pd.get("space")
     if size is None:  # older RPCs: fetch the full account once
-        size = len(account(url, programdata)["bytes"])
+        size = len(account(url, programdata, call=call)["bytes"])
     elf = ref.elf_info(pd["bytes"][ref.PROGRAMDATA_DATA_OFFSET:])
-    slot = rpc(url, "getSlot", [])
     last_slot, auth = header
+    # The age is measured, not estimated from a slot length: slots are not the
+    # 400 ms they once were (finding 156). Both times are the chain's.
+    deployed_at = block_time(url, last_slot, call)
+    now = clock_time(account(url, CLOCK, call=call))
+    days = None
+    if deployed_at is not None and now is not None:
+        days = round(max(0, now - deployed_at) / 86_400, 1)
     if auth[0] == "none":
         who, authority = "immutable", None
     else:
@@ -236,9 +279,11 @@ def check(program_id: str, url: str) -> dict:
         "upgrade_authority": authority,
         "authority_kind": who,
         "last_deployed_slot": last_slot,
-        "days_since_last_deploy": round((slot - last_slot) * SLOT_SECONDS / 86_400, 1),
+        "last_deployed_at": deployed_at,
+        "days_since_last_deploy": days,
         "sbpf": {"e_machine": elf and elf[0], "e_flags": elf and elf[1]},
         "deployable_after_simd0500": ref.deployable_after_simd0500(elf),
+        "simd0500_active_since_slot": feature_active_since(account(url, SIMD_0500, call=call)),
         "programdata_bytes": size,
     }
 
@@ -246,18 +291,31 @@ def check(program_id: str, url: str) -> dict:
 def report(r: dict) -> str:
     if "error" in r:
         return f"{r['program']}: {r['error']}"
+    active = r["simd0500_active_since_slot"]
     if r["upgrade_authority"] is None:
         v3 = "not applicable (immutable: nothing can be deployed to it)"
     elif r["deployable_after_simd0500"]:
         v3 = "yes (sBPF v3)"
+    elif active is not None:
+        v3 = "NO: SIMD-0500 is active here, so only an sBPF v3 build can be deployed; ship and test one first"
     else:
-        v3 = "NO: after SIMD-0500 only an sBPF v3 build can be deployed; ship and test one first"
+        v3 = "NO: once SIMD-0500 is active only an sBPF v3 build can be deployed; ship and test one first"
+    when = f"slot {r['last_deployed_slot']}"
+    if r["last_deployed_at"] is None:
+        when += " (this endpoint does not have that block's time)"
+    else:
+        at = datetime.datetime.fromtimestamp(r["last_deployed_at"], datetime.timezone.utc)
+        when += at.strftime(", %Y-%m-%d %H:%M UTC")
+        if r["days_since_last_deploy"] is not None:
+            when += f" ({r['days_since_last_deploy']} days ago)"
+    simd = "not active on this cluster" if active is None else f"active on this cluster since slot {active:,}"
     lines = [
         f"program            {r['program']}",
         f"upgrade authority  {r['upgrade_authority'] or '(none)'}",
         f"  kind             {r['authority_kind']}",
-        f"last deployed      slot {r['last_deployed_slot']} (~{r['days_since_last_deploy']} days ago)",
+        f"last deployed      {when}",
         f"binary             e_machine {r['sbpf']['e_machine']}, e_flags {r['sbpf']['e_flags']}",
+        f"SIMD-0500          {simd}",
         f"SIMD-0500 ready    {v3}",
         f"size               {r['programdata_bytes']:,} bytes of programdata",
     ]
@@ -352,6 +410,90 @@ def rpc_self_test() -> list:
     return failed
 
 
+def check_self_test() -> list:
+    """`check` and `report` against canned RPC answers: no network. Returns
+    the cases that failed."""
+    program, pd_key, authority = b58encode(bytes([9]) * 32), bytes(range(32)), bytes([7]) * 32
+    slot, now = 525_413_913, 1_796_240_000
+    active = (FEATURE_PROGRAM, b"\x01" + struct.pack("<Q", 528_768_000))
+
+    def elf(e_flags):
+        h = bytearray(64)
+        h[:6] = b"\x7fELF\x02\x01"
+        h[18:20] = (0xF7).to_bytes(2, "little")
+        h[48:52] = e_flags.to_bytes(4, "little")
+        return bytes(h)
+
+    def world(e_flags, feature, deployed_at):
+        accounts = {
+            program: (LOADER_V3, struct.pack("<I", 2) + pd_key),
+            b58encode(pd_key): (LOADER_V3, struct.pack("<IQ", 3, slot) + b"\x01" + authority + elf(e_flags)),
+            CLOCK: (SYSVAR_PROGRAM, struct.pack("<QqQQq", slot + 1_000_000, 0, 0, 0, now)),
+        }
+        if feature is not None:
+            accounts[SIMD_0500] = feature
+
+        def call(url, method, params):
+            if method == "getBlockTime":
+                if params != [slot]:
+                    raise AssertionError(f"block time asked for {params}, not the deploy slot")
+                if deployed_at is None:
+                    raise RuntimeError("getBlockTime: {'code': -32004, 'message': 'Block not available for slot'}")
+                return deployed_at
+            if method != "getAccountInfo":
+                raise AssertionError(f"unexpected call {method}")
+            if params[0] not in accounts:
+                return {"value": None}
+            owner, data = accounts[params[0]]
+            cut = params[1].get("dataSlice")
+            sent = data[cut["offset"]:cut["offset"] + cut["length"]] if cut else data
+            return {"value": {"owner": owner, "space": len(data), "data": [base64.b64encode(sent).decode(), "base64"]}}
+
+        return call
+
+    day = 86_400
+    # (name, e_flags, feature account, deploy time) -> (days, active since, text the report must and must not hold)
+    cases = [
+        ("v3, SIMD-0500 active, deployed 9.4 days ago", 3, active, now - 812_160,
+         9.4, 528_768_000, ["2026-11-23 09:57 UTC (9.4 days ago)", "active on this cluster since slot 528,768,000", "yes (sBPF v3)"], ["~"]),
+        ("v0 where SIMD-0500 is active", 0, active, now - day,
+         1.0, 528_768_000, ["NO: SIMD-0500 is active here"], ["once SIMD-0500"]),
+        ("v0, the feature address only funded (system-owned, no data)", 0, ("1" * 32, b""), now - day,
+         1.0, None, ["not active on this cluster", "NO: once SIMD-0500 is active"], ["active here"]),
+        ("v0, the feature pending its epoch", 0, (FEATURE_PROGRAM, bytes(9)), now - day,
+         1.0, None, ["not active on this cluster"], ["since slot"]),
+        ("v0, no feature account", 0, None, now - day,
+         1.0, None, ["not active on this cluster"], ["since slot"]),
+        ("activation bytes under another owner", 0, ("1" * 32, active[1]), now - day,
+         1.0, None, ["not active on this cluster"], ["since slot"]),
+        ("a feature account cut short", 0, (FEATURE_PROGRAM, b"\x01\x00\x5c"), now - day,
+         1.0, None, ["not active on this cluster"], ["since slot"]),
+        ("the endpoint has no time for the deploy slot", 3, active, None,
+         None, 528_768_000, [f"slot {slot} (this endpoint does not have that block's time)"], ["days ago", "UTC"]),
+        ("a deploy the clock has not reached yet", 3, active, now + 5,
+         0.0, 528_768_000, ["(0.0 days ago)"], ["(-"]),
+    ]
+    failed = []
+    # The clock is read only from the Clock sysvar's own account.
+    stamp = struct.pack("<QqQQq", 1, 0, 0, 0, now)
+    for owner, data, want in [(SYSVAR_PROGRAM, stamp, now), ("1" * 32, stamp, None), (SYSVAR_PROGRAM, stamp[:39], None)]:
+        if clock_time({"owner": owner, "bytes": data}) != want:
+            failed.append(("clock", owner, len(data)))
+    if clock_time(None) is not None:
+        failed.append(("clock", None))
+    for name, e_flags, feature, deployed_at, days, since, holds, lacks in cases:
+        r = check(program, "http://rpc.example", world(e_flags, feature, deployed_at))
+        text = report(r) if "error" not in r else str(r)
+        got = (r.get("days_since_last_deploy"), r.get("last_deployed_at"), r.get("simd0500_active_since_slot"))
+        if got != (days, deployed_at, since):
+            failed.append((name, got))
+        elif [h for h in holds if h not in text] or [x for x in lacks if x in text]:
+            failed.append((name, text))
+    if not failed:
+        print(f"self-test OK: check and report on {len(cases)} canned programs: the deploy's block time, SIMD-0500 on the cluster")
+    return failed
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("program", nargs="?", help="program id (base58)")
@@ -361,12 +503,16 @@ def main() -> int:
     ap.add_argument("--allow-private-rpc", action="store_true",
                     help="query an --rpc on this machine or a private network (a local validator, a node on your LAN)")
     ap.add_argument("--json", action="store_true")
-    ap.add_argument("--self-test", action="store_true", help="check the curve test on known keys and the --rpc address check")
+    ap.add_argument("--self-test", action="store_true", help="check the curve test on known keys, the --rpc address check and the report on canned programs")
     a = ap.parse_args()
     if a.self_test:
         failed = rpc_self_test()
         if failed:
             print(f"self-test FAILED: --rpc address check: {failed}")
+            return 1
+        failed = check_self_test()
+        if failed:
+            print(f"self-test FAILED: check and report: {failed}")
             return 1
         # 268 addresses (PDA candidates and y ≥ p edges) with Solana's own verdict (solana-address
         # `is_on_curve`, curve25519-dalek), generated by

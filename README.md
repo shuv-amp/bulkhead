@@ -100,7 +100,7 @@ invoke_signed(&release_ix, &accounts, &[Signer::from(&caller_seeds)])?;
 let outcome = get_return_data(); // backed | instant | queued | ticket_id | eta_s
 ```
 
-The checklist, the calibration method and the demo protocol that does exactly this (`programs/harbor`, 140 lines) are in [07](docs/07-INTEGRATION.md). `attest` returns the live worst case to any program that asks, so a router or curator can refuse to route into a venue whose bound is too wide.
+The checklist, the calibration method and the demo protocol that does exactly this (`programs/harbor`, 140 lines) are in [07](docs/07-INTEGRATION.md). `attest` returns the live worst case to any program that asks, so a router or curator can refuse to route into a venue whose bound is too wide. Replayed through the default limits, the whole history of one perpetuals venue's USDC custody account (573,585 transactions over 379.8 days) would have queued 2 of its 349,001 payout transactions, each for 6 hours (measured; profit counts as unbacked; [evidence](evidence/calibration_2026-12-02.md)).
 
 **Who the guardians are.** When a protocol registers, it names 4–8 guardian keys: for example its operations key, the Bulkhead Cloud bot and two security firms. Only guardians that heartbeat count. Any one of them can freeze, veto or stop, and none can move money. A live quorum of the others ejects a rogue guardian instantly (a new set has at least two keys more than its threshold, so after any two lost or rogue keys the others still reach one, unless the rogues are a quorum themselves: two in a 2-of-n set), so a stolen guardian key means denial of service until then, never theft.
 
@@ -120,6 +120,18 @@ Dean Little's `sbpf-asm-abort` showed that a program can be stopped by upgrading
 Floor separates stopping from upgrading. Any guardian stops, new code waits 72 h, and a quorum restores the stopped code, verified byte-identical. No stop button, bare or Floor's, reaches inside a transaction, and none bounds a drain through admin instructions. That is Vault's job. Details: [`06 §2`](docs/06-FLOOR.md#2-floor-versus-a-bare-abort-binary). More questions: [FAQ](docs/FAQ.md).
 
 </details>
+
+### On a margin venue
+
+Quay (`programs/quay`) is a small margin venue, perpetuals and yes/no markets against a house pool, built as the second reference integration. The same binary runs with Bulkhead custody and with plain custody, a token account the venue owns, and both keep the venue's own withdrawal budget. One thief per key, 1,000,000 USDC in the pool, an honest trader with 50,000:
+
+| Stolen key | Plain custody (budget: 2% of the pool an hour) | Bulkhead custody |
+|---|---|---|
+| **Oracle**: posts a false price, 300,000 of profit on the books | 20,000, its own 10,000 stake included, then as much again each hour; the honest trader's own deposit is refused by the same budget | Its 10,000 stake, then 20,000 (the burst); the other 280,000 waits in public and a guardian cancels it; the honest trader's 50,000 leaves at once, during the freeze |
+| **Admin**: lifts the budget, pays itself | All 1,050,000, in one transaction | The lift works and changes nothing: the whole vault is refused, 20,000 is paid |
+| **Resolver**: resolves its own bet, 190,000 of winnings | Not on LiteSVM; on a validator, the budget's worth | Its stake at once; the 190,000 waits in public |
+
+A limit the venue sets is one its admin can lift, and it holds honest traders' own money as tightly as a thief's. The Vault's limit is neither. The figures are LiteSVM's (`programs/tests/tests/quay.rs`); the same keys also run on a local validator with the Cloud guardian (`cloud/e2e/quay.sh`, 127 checks). Not on devnet. What Quay is not, and why a venue's books are not the Vault's ledger, are in [19](docs/19-QUAY.md).
 
 ## Why the brake has to sit where the money moves
 
@@ -163,6 +175,7 @@ scripts/mutants.sh                # mutation testing (~45 min)
 scripts/fuzz.sh                   # coverage-guided fuzzing, 9 targets (SECONDS_PER=600 for longer)
 scripts/deny.sh                   # supply chain: RustSec advisories, licences, crate sources
 python3 tools/floor_check.py <program-id>   # who can upgrade any mainnet program; is it ready for SIMD-0500? (--rpc <url> for another cluster)
+python3 tools/calibrate.py fetch <token-account> --cache f.jsonl --rpc <url>   # then: replay --cache f.jsonl (needs an RPC with the account's full history)
 scripts/floor-demo.sh <program-id>          # Floor on that program's real bytes, locally: register, stop, restore byte-identical
 scripts/deploy-dryrun.sh                    # the devnet deploy, rehearsed on a fresh local validator
 cloud/e2e/guardian-scenarios.sh             # the guardian on a validator: hold, restart, dead RPC, approvals, recovery key (cursor: ~10 min more)
@@ -186,12 +199,13 @@ These scripts install nothing. The core has zero dependencies, and Cloud and the
 | **Differential** <br><sub>an independent Python reference vs the Rust core</sub> | **6,943,561 lines identical** (6 seeds × 200k cases, 27 Sep); 33 commands now, 300k cases on every pull request and 3M weekly in CI |
 | **Program vs model** | Random steps on-chain, every outcome equal to the core's prediction: 12,000 (Vault), 300,000 with random limits and every brake (Vault), 200,000 (Floor) |
 | **Mutation testing** <br><sub><code>cargo-mutants</code>: 797 mutants of the core in the last full run, 15 Oct; in CI on every change to the core</sub> | **Every non-equivalent mutant killed**; 22 equivalent mutants, each with the reason it can't change behavior ([`09 §6`](docs/09-VERIFICATION.md#6-mutation-testing)) |
+| **Quay on the real runtime** <br><sub>the margin venue, both custody modes, with the real Vault</sub> | **26/26**: the stolen oracle, admin and resolver keys, an honest trader during a freeze, 2,000 random steps per mode with the venue's books equal to what custody holds ([19](docs/19-QUAY.md)) |
 | **Coverage-guided fuzzing** <br><sub>libFuzzer, 9 targets: the byte parsers and the full-width limiter and ledger</sub> | 125M–440M executions per target in the 17 Oct run (30 min each), no crash. Region coverage of that run found two targets that never reached the code they exist for; both fixed ([`09 §2`](docs/09-VERIFICATION.md#2-layers-and-current-results-10-oct-2026), finding 109) |
 | **Property tests** <br><sub>G1–G5, fail closed, tightening, the SIMD-0500 gate, snapshot identity, ejection</sub> | 26/26, with coverage counters so a vacuous pass fails |
 | **Golden vectors** <br><sub>every worked example in the docs, exact boundaries, the abort binaries' bytes, loader layouts</sub> | 119/119 identical, Rust = Python |
 | **End to end** | [Above](#what-it-does-to-an-attack) |
 | **On devnet** | All three programs run the build of PR #85 (15 Oct; the on-chain changes merged since are not deployed yet), matched byte for byte against CI's build of that commit, upgrade authority checked. **S1 ran there on 1 Oct**: the admin key ordered 1.2M, 100,000 left, the guardian froze and cancelled the other 11. Floor S10 with real transactions: one guardian stops, two restore byte-identical, 17/17 forbidden actions refused ([below](#live-on-devnet)) |
-| **What this process found** <br><sub>in our own code and docs</sub> | **155 findings**: real bugs, two overclaimed guarantees, test gaps, deploy-tooling hazards, and the attacks of adversarial reviews and audits. Each is fixed or stated, with the test that fails without the fix ([`09 §4`](docs/09-VERIFICATION.md#4-what-this-process-found-every-item-fixed-or-stated)); 96–155 were recorded after the submission, 132–145 by the review in [17](docs/17-EXTERNAL-REVIEW.md), 146–155 by the review in [18](docs/18-FULL-TREE-AUDIT.md) and after the Binance theft ([`01 §10`](docs/01-EVIDENCE.md)). The Rust core and the Python reference once shared a bug; only a third, independent statement of the rule caught it, which is why the reference is now written from the mechanism, not from the Rust (finding 142). |
+| **What this process found** <br><sub>in our own code and docs</sub> | **161 findings**: real bugs, two overclaimed guarantees, test gaps, deploy-tooling hazards, and the attacks of adversarial reviews and audits. Each is fixed or stated, with the test that fails without the fix ([`09 §4`](docs/09-VERIFICATION.md#4-what-this-process-found-every-item-fixed-or-stated)); 96–161 were recorded after the submission, 132–145 by the review in [17](docs/17-EXTERNAL-REVIEW.md), 146–155 by the review in [18](docs/18-FULL-TREE-AUDIT.md) and after the Binance theft ([`01 §10`](docs/01-EVIDENCE.md)), 156 the day SIMD-0500 went live on devnet, 157 and 158 reading the client's encoders and the guardian's policy arithmetic, 159 by CI's first run of the Quay work, 160 and 161 by running its rehearsal and the end-to-end run again. The Rust core and the Python reference once shared a bug; only a third, independent statement of the rule caught it, which is why the reference is now written from the mechanism, not from the Rust (finding 142). |
 
 ## Live on devnet
 
@@ -238,10 +252,12 @@ crates/bulkhead-diff/   line-protocol worker for the golden tests and the differ
 programs/floor/         Floor (Tier 0): holds a program's upgrade key; delay, veto, stop, snapshot restore
 programs/vault/         Vault (Tier 1): custody, backed ledger, limiter, tickets, governance, lifeboat
 programs/harbor/        a deliberately naive demo protocol whose custody is a Bulkhead vault
+programs/quay/          a margin venue whose custody is a Bulkhead vault, or a plain token account to compare
 programs/tests/         LiteSVM: scenarios, negative tests, compute, the program-vs-model differential
 cloud/                  zero-dependency JavaScript: client, guardian bot, status page, end-to-end attack,
-                        deployment and live-cluster checks
+                        deployment and live-cluster checks, Quay's demo service and its site
 tools/floor_check.py    read-only report on any upgradeable program
+tools/calibrate.py      a token account's real history replayed through the limits: what would have queued
 tools/claims.py         the counts README and docs/ state, checked against the tree (scripts/check.sh)
 tools/mutant_exclusions.py  the mutants .cargo/mutants.toml excludes, checked against cargo-mutants (scripts/mutants.sh)
 reference/              independent Python reference, differential runner, golden vectors, fixtures, Drift model
@@ -261,7 +277,7 @@ The programs use [Pinocchio](https://github.com/anza-xyz/pinocchio) and build fo
 **Start here:** [FAQ](docs/FAQ.md) · [07 Integration](docs/07-INTEGRATION.md) · [03 Mechanism](docs/03-MECHANISM.md) · [04 Threat model](docs/04-THREAT-MODEL.md) · [17 External review](docs/17-EXTERNAL-REVIEW.md)
 
 <details>
-<summary><b>All 19 documents</b></summary>
+<summary><b>All 21 documents</b></summary>
 
 <br>
 
@@ -275,8 +291,8 @@ The programs use [Pinocchio](https://github.com/anza-xyz/pinocchio) and build fo
 | [04 Threat model](docs/04-THREAT-MODEL.md) | Adversaries, bounds, residual risk, invariants → tests |
 | [05 Program spec](docs/05-PROGRAM-SPEC.md) | Accounts, instructions, errors, measured compute, Token-2022 policy |
 | [06 Floor](docs/06-FLOOR.md) | Tier 0: the upgrade-key floor, stop, snapshot restore, SIMD-0500, and why it beats a bare abort binary |
-| [07 Integration](docs/07-INTEGRATION.md) | How a protocol integrates; calibration; Harbor |
-| [08 Scenarios](docs/08-SCENARIOS.md) | S1 Drift, S4 bank run, S7 loosen, S8 one-transaction attack, S9 honest borrower, S10 Floor, S11 liquidation cascade: where each runs and what it showed |
+| [07 Integration](docs/07-INTEGRATION.md) | How a protocol integrates; calibration; Harbor and Quay; running a guardian, its price watch included |
+| [08 Scenarios](docs/08-SCENARIOS.md) | S1 Drift, S4 bank run, S7 loosen, S8 one-transaction attack, S9 honest borrower, S10 Floor, S11 liquidation cascade, S12–S14 the oracle, admin and resolver keys on Quay: where each runs and what it showed |
 | [09 Verification](docs/09-VERIFICATION.md) | The method, every result, every bug it found |
 | [10 Build log](docs/10-BUILD-PLAN.md) | What was built when, what was planned and not done, what comes next, risks |
 | [11 Business](docs/11-BUSINESS.md) | Market, pricing, go-to-market, competition, moat |
@@ -286,6 +302,8 @@ The programs use [Pinocchio](https://github.com/anza-xyz/pinocchio) and build fo
 | [15 Adversarial review](docs/15-ADVERSARIAL-REVIEW.md) | An internal red-team pass on the code and the idea: what an attacker who knows every rule gets, what was fixed, what is still open |
 | [16 Pre-audit report](docs/16-AUDIT-REPORT.md) | A six-reviewer engagement run like an audit, by AI agents (9 Oct 2026): scope, method, every finding and its status, external assumptions checked, and the design decisions left before a lending integration. Not a substitute for an independent audit |
 | [17 External review](docs/17-EXTERNAL-REVIEW.md) | A full-tree review of the programs, the guardian, the verification layer and the build path (22 Oct 2026): findings 132–145, what held, what was fixed with a failing test each, and what is left for the team to decide |
+| [18 Full-tree audit](docs/18-FULL-TREE-AUDIT.md) | A full-tree adversarial review of the on-chain and off-chain code, the build surface and the git history (24 Oct 2026), by an AI agent; the findings it led to are in `09 §4` |
+| [19 Quay](docs/19-QUAY.md) | The second reference integration, a margin venue: what it is and is not, its two custody modes, the three stolen keys on each, what the Vault sees of a venue's payouts |
 
 </details>
 

@@ -31,6 +31,17 @@ Nothing special. Every depositor who owes nothing gets their own deposit back in
 **What happens to an honest large withdrawal that isn't backed?**
 It becomes a public ticket with an ETA, at least 6 hours out, and anyone can settle it once it's due. The protocol shows "arriving at ETA" in its own UI. Calibration against a protocol's real flows aims for zero honest requests queueing (`07 §4`).
 
+**Would my users notice?**
+Replay your own history and see: `tools/calibrate.py` fetches a token account's transactions and replays every payout through Bulkhead's rules, reporting what would have been backed, what would have queued and for how long, and the limits under which nothing would have (`07 §4`). Run on the whole history of one perpetuals venue's USDC custody account (573,585 transactions to 2 Dec 2026), the default limits would have queued 2 of 349,001 payout transactions, each for 6 hours, and the suggested limits none (`evidence/calibration_2026-12-02.md`). Profit counts as unbacked, so a venue that pays out much profit at once sees more queue; and a replay is not an integration: no freezes, no prices.
+
+**Does this work for a perp venue or a prediction market?**
+Yes, if positions live in accounts, not in tokens. Quay, a small margin venue in this repository, shows it on the real runtime:
+- a trader's own deposit leaves at once, frozen or not, because the trader signed it in;
+- profit, winnings and payouts from the treasury are unbacked, so they go through the limiter;
+- a stolen oracle, admin or resolver key gets the burst, 20,000 of a 1,000,000 pool in the tests, and the rest waits in public for a guardian to cancel.
+
+The Vault's ledger is of deposits, not of the venue's books: the venue's own rules still decide who has won or lost, and a payout path that skips them can return a loser's deposit. Profit withdrawals share one unbacked budget, so wash-traded profit can delay honest ones, never anyone's own deposit. Quay has no order book, funding or fees, and is not on devnet. See `19`.
+
 ## Guardians
 
 **Who are the guardians?**

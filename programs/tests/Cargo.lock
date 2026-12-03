@@ -540,6 +540,7 @@ version = "0.1.0"
 dependencies = [
  "bulkhead-core",
  "bulkhead-floor",
+ "bulkhead-quay",
  "bulkhead-vault",
  "litesvm",
  "solana-account",
@@ -556,6 +557,15 @@ dependencies = [
  "solana-system-interface",
  "solana-transaction",
  "solana-transaction-error",
+]
+
+[[package]]
+name = "bulkhead-quay"
+version = "0.1.0"
+dependencies = [
+ "bulkhead-core",
+ "pinocchio",
+ "solana-address 2.6.1",
 ]
 
 [[package]]

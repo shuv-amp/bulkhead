@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/bulkhead-core", "crates/bulkhead-diff", "programs/floor", "programs/vault", "programs/harbor"]
+members = ["crates/bulkhead-core", "crates/bulkhead-diff", "programs/floor", "programs/vault", "programs/harbor", "programs/quay"]
 exclude = ["programs/tests", "fuzz"]
 
 [workspace.package]

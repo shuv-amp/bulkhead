@@ -10,10 +10,12 @@
 // per mint, each recent day's highest unbacked outflow as a fraction of the
 // 24h freeze threshold, with when it was last alerted (`outflowAlerts`): a
 // sustained drip spans days, longer than a restart's replay (docs/09,
-// finding 76).
+// finding 76); and the price watch's memory of a quorum's unfreeze and the
+// price it weighed (priceMemory).
 
 import { writeFileSync, renameSync, chmodSync, openSync, fsyncSync, closeSync, readFileSync, writeSync, unlinkSync } from "node:fs";
 import { dirname } from "node:path";
+import { priceMemory, restorePriceMemory } from "./policy.mjs";
 
 /** The state to save, as JSON text. Equal text: nothing to write. */
 export function stateJson({ protocol, incidentSince, frozenUntil, protocolSlot = 0, state, floorCursors = new Map(), floorPendingSeen = new Map(), changeChecks = new Map() }) {
@@ -35,6 +37,9 @@ export function stateJson({ protocol, incidentSince, frozenUntil, protocolSlot =
     floorPendingSeen: Object.fromEntries([...floorPendingSeen].map(([p, s]) => [p, { id: String(s.id), approval: s.approval }])),
     changeChecks: Object.fromEntries([...changeChecks].map(([id, c]) => [String(id), c.sinceS])),
     drip: Object.fromEntries([...(state.drip ?? new Map())].map(([mint, r]) => [mint, { days: Object.fromEntries(r.days), alertedS: r.alertedS, sustainedS: r.sustainedS }])),
+    // The price watch's memory of a guardian quorum's unfreeze and the price
+    // it weighed: a restart must not freeze again on that price (priceMemory).
+    price: priceMemory(state),
   });
 }
 
@@ -84,6 +89,7 @@ export function restoreState(text, protocol, state) {
     const at = (x) => (Number.isFinite(x) ? x : null);
     state.drip.set(mint, { days, alertedS: at(r?.alertedS), sustainedS: at(r?.sustainedS) });
   }
+  restorePriceMemory(state, s.price);
   return out;
 }
 

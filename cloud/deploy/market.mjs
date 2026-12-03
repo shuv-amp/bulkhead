@@ -21,7 +21,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { Rpc, key, findPda, concat, u64le, i64le, IDS, b58encode, decodeProtocol, decodeVault, GUARDIAN_MARGIN } from "../lib/solana.mjs";
+import { Rpc, key, findPda, concat, u8, u16le, u32le, u64le, i64le, IDS, b58encode, decodeProtocol, decodeVault, GUARDIAN_MARGIN } from "../lib/solana.mjs";
 export { guardianMarginProblem } from "../lib/solana.mjs";
 import { Keypair, send } from "../lib/signer.mjs";
 
@@ -32,12 +32,6 @@ const TVL = 10_000_000n * USDC;
 const w = (pubkey) => ({ pubkey: key(pubkey), writable: true });
 const r = (pubkey) => ({ pubkey: key(pubkey) });
 const s = (pubkey, writable = false) => ({ pubkey: key(pubkey), signer: true, writable });
-const u32le = (v) => {
-  const b = new Uint8Array(4);
-  new DataView(b.buffer).setUint32(0, v, true);
-  return b;
-};
-const u16le = (v) => Uint8Array.of(v & 0xff, v >> 8);
 
 // --- System and SPL Token instructions -----------------------------------------
 function createAccount(from, account, lamports, space, owner) {
@@ -50,7 +44,7 @@ function createAccount(from, account, lamports, space, owner) {
 const initializeMint2 = (mint, decimals, authority) => ({
   programId: IDS.token,
   accounts: [w(mint)],
-  data: concat(Uint8Array.of(20, decimals), key(authority), Uint8Array.of(0)), // no freeze authority
+  data: concat(Uint8Array.of(20), u8(decimals, "decimals"), key(authority), Uint8Array.of(0)), // no freeze authority
 });
 const initializeAccount3 = (account, mint, owner) => ({
   programId: IDS.token,
@@ -85,10 +79,10 @@ export function harborIx(m, tag, args, harborAccounts, vaultAccounts) {
   return {
     programId: key(m.harbor),
     accounts: [r(m.vaultProgram), r(m.caller), ...harborAccounts, ...vaultAccounts],
-    data: concat(Uint8Array.of(tag), args),
+    data: concat(u8(tag, "instruction tag"), args),
   };
 }
-export const vaultIx = (m, tag, args, accounts) => ({ programId: key(m.vaultProgram), accounts, data: concat(Uint8Array.of(tag), args) });
+export const vaultIx = (m, tag, args, accounts) => ({ programId: key(m.vaultProgram), accounts, data: concat(u8(tag, "instruction tag"), args) });
 
 export function defaultLimits() {
   // docs/03 §1: 2%/hour, 5%/day, 6h minimum queue delay, no floors or caps.
@@ -108,7 +102,7 @@ export const CAPS = { short: (TVL * 200n) / 10_000n, long: (TVL * 500n) / 10_000
 export function registerArgs(admin, guardians, destination) {
   return concat(
     key(admin),
-    Uint8Array.of(guardians.length),
+    u8(guardians.length, "guardian count"),
     ...guardians.map((g) => key(g)),
     Uint8Array.of(THRESHOLD),
     i64le(7 * DAY), // heartbeat interval
@@ -355,7 +349,7 @@ async function proposeAsAdmin(rpc, payer, k, world, kind, target, payload) {
   const p = decodeProtocol((await rpc.account(world.protocol)).bytes);
   const vaultProgram = key(world.vaultProgram);
   const [change] = await findPda(["change", key(world.protocol), u64le(p.nextChangeId)], vaultProgram);
-  const sig = await sendTx(rpc, payer, [vaultIx({ vaultProgram }, 18, concat(Uint8Array.of(kind), key(target), payload), [
+  const sig = await sendTx(rpc, payer, [vaultIx({ vaultProgram }, 18, concat(u8(kind, "change kind"), key(target), payload), [
     s(payer.publicKey, true), s(k.admin.publicKey), w(world.protocol), w(change), r(IDS.system),
   ])], [k.admin]);
   const executable = new Date((Math.floor(Date.now() / 1000) + 3 * DAY) * 1000).toISOString();
@@ -398,7 +392,7 @@ async function renewGuardians(url, dir, payerPath) {
   const k = keysIn(dir, true);
   for (let i = had; i < k.guardians.length; i++) console.log(`new guardian key keys/guardian${i}.json (${k.guardians[i].address}, unfunded): a set needs ${MIN_GUARDIANS} keys (finding 107)`);
   const world = JSON.parse(readFileSync(`${dir}/world.json`, "utf8"));
-  const set = concat(Uint8Array.of(k.guardians.length), ...k.guardians.map((g) => key(g.publicKey)), Uint8Array.of(THRESHOLD), i64le(7 * DAY));
+  const set = concat(u8(k.guardians.length, "guardian count"), ...k.guardians.map((g) => key(g.publicKey)), Uint8Array.of(THRESHOLD), i64le(7 * DAY));
   const c = await proposeAsAdmin(rpc, payer, k, world, 2, new Uint8Array(32), set);
   console.log(`guardian set proposed as change ${c.id} (${c.sig}); anyone may execute it from about ${c.executable}: market.mjs execute-change <rpc> <dir> <payer> ${c.id}`);
 }

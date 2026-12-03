@@ -179,6 +179,9 @@ TEST_FILES = {
     "programs/tests/tests/floor.rs": "floor_programs",
     "programs/tests/tests/vault.rs": "vault_programs",
     "programs/tests/tests/wsol.rs": "vault_programs",  # the Vault on the native mint (finding 152)
+    # Quay, the second reference integration (docs/19): its own count, not
+    # part of Floor's and the Vault's "program tests".
+    "programs/tests/tests/quay.rs": "quay_programs",
 }
 UNCOUNTED = {
     "programs/tests/tests/differential.rs": "a program-vs-model differential, reported in steps (09 §2)",
@@ -187,6 +190,7 @@ UNCOUNTED = {
     "programs/tests/tests/elf_extent_loader.rs": "a rule-vs-loader differential, reported in binaries and copies (09 §7)",
     "programs/tests/tests/curve_vectors.rs": "an #[ignore]d generator of the curve vectors, run by hand",
     "programs/tests/tests/e2e_world.rs": "an #[ignore]d builder of the end-to-end world, run by hand",
+    "programs/tests/tests/quay_world.rs": "an #[ignore]d builder of the Quay end-to-end world, run by cloud/e2e/quay.sh",
 }
 
 
@@ -264,6 +268,10 @@ RULES = [
     (r"program_tests-(\d+)%2F(\d+)", ["programs", "programs"]),
     (r"Programs on the real runtime\b[^|]*\| \*\*(\d+)/(\d+)\*\*", ["programs", "programs"]),
     (r"\*\*Program tests\*\* \| Floor \((\d+)\) and Vault \((\d+)\)[^|]*\| (\d+)/(\d+)", ["floor_programs", "vault_programs", "programs", "programs"]),
+    # Quay's suite (programs/tests/tests/quay.rs) is counted on its own.
+    (N + r" Quay tests", ["quay_programs"]),
+    (r"\*\*Quay tests\*\* \| (\d+) tests[^|]*\| (\d+)/(\d+)", ["quay_programs", "quay_programs", "quay_programs"]),
+    (r"Quay on the real runtime\b[^|]*\| \*\*(\d+)/(\d+)\*\*", ["quay_programs", "quay_programs"]),
     (N + r" curated outputs", ["golden"]),
     (N + r"/(\d+) identical", ["golden", "golden"]),
     (r"`reference/regressions/`: (\d+) cases", ["regressions"]),
@@ -358,7 +366,7 @@ def self_test() -> int:
     """The matcher and the test counter on planted text: right counts pass, a wrong one fails.
     Then the exit status: report's on planted problems, main's on planted trees."""
     t = {key: 10 for _, keys in RULES for key in keys}
-    t.update(kani=17, kani_full=14, kani_small=3, floor_programs=4, vault_programs=6, findings=1103)
+    t.update(kani=17, kani_full=14, kani_small=3, floor_programs=4, vault_programs=6, quay_programs=26, findings=1103)
     old = [("doc.md", "14 Kani harnesses", "a past state")]
     cases = [
         ("15 Kani harnesses", [], 1),
@@ -375,6 +383,16 @@ def self_test() -> int:
         ("| **Program tests** | Floor (4) and Vault (6) on x | 10/10 |", [], 0),
         ("| **Program tests** | Floor (4) and Vault (6) on x | 10/11 |", [], 1),
         ("| **Program tests** | Floor (5) and Vault (6) on x | 10/10 |", [], 1),
+        ("the 26 Quay tests", [], 0),
+        ("the 27 Quay\ntests", [], 1),
+        ("| **Quay tests** | 26 tests (`quay.rs`), x | 26/26 (3 Dec) |", [], 0),
+        ("| **Quay tests** | 26 tests (`quay.rs`), x | 25/26 (3 Dec) |", [], 1),
+        ("| **Quay tests** | 27 tests (`quay.rs`), x | 26/26 (3 Dec) |", [], 1),
+        ("| **Quay on the real runtime** <br><sub>x</sub> | **26/26**: y |", [], 0),
+        ("| **Quay on the real runtime** <br><sub>x</sub> | **26/27**: y |", [], 1),
+        # Quay's count is its own: the program tests' total (Floor and Vault) leaves it out.
+        ("10 program tests, 26 Quay tests", [], 0),
+        ("36 program tests", [], 1),
         ("we found 1,103 findings", [], 0),
         ("we found 1,102 findings", [], 1),
         ("96–1,103 were recorded after the submission", [], 0),

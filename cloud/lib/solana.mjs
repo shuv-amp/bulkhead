@@ -141,16 +141,45 @@ export async function findPda(seeds, programId) {
 }
 
 // --- little-endian helpers ---------------------------------------------------
-export const u64le = (v) => {
-  const b = new Uint8Array(8);
-  new DataView(b.buffer).setBigUint64(0, BigInt(v), true);
+/** The integer types an instruction carries, and the values each can hold. */
+export const INT_RANGES = {
+  u8: [0n, 0xffn],
+  u16: [0n, 0xffffn],
+  u32: [0n, 0xffff_ffffn],
+  u64: [0n, (1n << 64n) - 1n],
+  i64: [-(1n << 63n), (1n << 63n) - 1n],
+};
+
+/**
+ * `v` as a BigInt of `type`: a value outside it, or not an integer, is
+ * refused, never wrapped. `what` names the value in the error.
+ */
+export function checkedInt(v, type, what = null) {
+  const at = what ? `${what}: ` : "";
+  let x;
+  try {
+    x = BigInt(v);
+  } catch {
+    throw new RangeError(`${at}${String(v)} is not an integer`);
+  }
+  const [lo, hi] = INT_RANGES[type];
+  if (x < lo || x > hi) throw new RangeError(`${at}${x} is outside ${type} (${lo} to ${hi})`);
+  return x;
+}
+
+// DataView's setters take a value modulo 2^n: -1 went out as u64::MAX and
+// 2^64 + 5 as 5, so a caller's mistake reached the chain as a different,
+// valid-looking amount, nonce or id. Every encoder checks the range first.
+const fixedInt = (type, width, set) => (v, what = null) => {
+  const b = new Uint8Array(width);
+  set(new DataView(b.buffer), checkedInt(v, type, what));
   return b;
 };
-export const i64le = (v) => {
-  const b = new Uint8Array(8);
-  new DataView(b.buffer).setBigInt64(0, BigInt(v), true);
-  return b;
-};
+export const u8 = fixedInt("u8", 1, (d, x) => d.setUint8(0, Number(x)));
+export const u16le = fixedInt("u16", 2, (d, x) => d.setUint16(0, Number(x), true));
+export const u32le = fixedInt("u32", 4, (d, x) => d.setUint32(0, Number(x), true));
+export const u64le = fixedInt("u64", 8, (d, x) => d.setBigUint64(0, x, true));
+export const i64le = fixedInt("i64", 8, (d, x) => d.setBigInt64(0, x, true));
 export function concat(...parts) {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let o = 0;
@@ -215,16 +244,17 @@ export function compileMessage(feePayer, instructions, recentBlockhash) {
     return pa - pb;
   });
   const index = new Map(all.map((m, i) => [b58encode(m.key), i]));
-  const header = Uint8Array.of(
-    all.filter((m) => m.signer).length,
-    all.filter((m) => m.signer && !m.writable).length,
-    all.filter((m) => !m.signer && !m.writable).length,
+  const header = concat(
+    u8(all.filter((m) => m.signer).length, "signer count"),
+    u8(all.filter((m) => m.signer && !m.writable).length, "read-only signer count"),
+    u8(all.filter((m) => !m.signer && !m.writable).length, "read-only account count"),
   );
+  const at = (k) => u8(index.get(b58encode(key(k))), "account index");
   const compiled = instructions.map((ix) =>
     concat(
-      Uint8Array.of(index.get(b58encode(key(ix.programId)))),
+      at(ix.programId),
       shortvec(ix.accounts.length),
-      Uint8Array.from(ix.accounts.map((a) => index.get(b58encode(key(a.pubkey))))),
+      ...ix.accounts.map((a) => at(a.pubkey)),
       shortvec(ix.data.length),
       ix.data,
     ),
