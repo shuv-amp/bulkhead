@@ -35,6 +35,7 @@ for seed in 5 9 11; do python3 reference/extreme_diff.py "$seed"; done
 echo "== model";    python3 reference/drift_model.py > /dev/null; python3 -I reference/binance_model.py > /dev/null
 echo "== floor_check self-test (the --rpc address check, the report on canned programs, curve25519 vectors)"
 python3 tools/floor_check.py --self-test
+python3 tools/calibrate.py --self-test  # the calibration replay: parser, fetch and limiter on built histories
 echo "== cloud (zero-dependency JavaScript: codecs, limiter port vs Python and Rust, guardian policy)"
 node --test cloud/test/*.test.mjs
 echo "ALL CHECKS PASSED"
