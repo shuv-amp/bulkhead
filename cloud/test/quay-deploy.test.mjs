@@ -18,6 +18,7 @@ import {
   binaryProblems, elfHeader, sealGate, shownUrl, poolSeedProblem, twinBudget, decodeBacking, decodeProgramdata, codeIs, planSteps, buildConfigs, guardianConfig,
   publicKeyOf, clusterName, deployerOf, MARKETS, U64_MAX, USDC, PUBLIC_DEVNET_RPC, DEMO_KEYS,
 } from "../deploy/quay.mjs";
+import { callableAfter } from "../deploy/loader.mjs";
 
 const k = (n) => b58encode(new Uint8Array(32).fill(n));
 const VAULT = "HK5FbaLtvNSPHj9HYbuStfVxXktkoMejJ9GEjn8WCY1b";
@@ -258,4 +259,32 @@ test("a printed RPC URL never carries a provider's key", () => {
   for (const keyed of ["https://rpc.example/?api-key=SECRET", "https://rpc.example/v2/SECRET", "https://user:SECRET@rpc.example", "not a url SECRET"]) {
     assert.equal(shownUrl(keyed), '"$RPC"');
   }
+});
+
+test("a program is not called in the slot it was deployed in: the loader waits for the next confirmed slot, or says none came", async () => {
+  const status = (slot, err = null) => ({ value: [{ slot, err, confirmationStatus: "confirmed" }] });
+  const slots = [700, 700, 700, 701];
+  const rpc = {
+    call: async (method, params) => {
+      if (method === "getSignatureStatuses") return status(700);
+      assert.equal(method, "getSlot");
+      assert.deepEqual(params, [{ commitment: "confirmed" }], "the commitment a send is simulated at");
+      return slots.shift();
+    },
+  };
+  let pauses = 0;
+  assert.equal(await callableAfter(rpc, "sig", { pause: async () => { pauses++; } }), 701);
+  assert.equal(pauses, 3, "one pause for each read still in the deployment's slot");
+  assert.equal(slots.length, 0, "and no read after the slot passed");
+
+  // A chain that does not advance: bounded, and the error names both slots.
+  let t = 0;
+  const stuck = { call: async (method) => (method === "getSlot" ? 700 : status(700)) };
+  await assert.rejects(
+    callableAfter(stuck, "sig", { timeoutMs: 1_000, pause: async () => { t += 400; }, now: () => t }),
+    /the confirmed slot is still 700 after 1000 ms: the program deployed in slot 700 is not callable yet/,
+  );
+  // A deployment the node does not know, or one that failed, is not waited on.
+  await assert.rejects(callableAfter({ call: async () => ({ value: [null] }) }, "sig"), /has no status on this node/);
+  await assert.rejects(callableAfter({ call: async () => status(5, { InstructionError: [1, "InvalidAccountData"] }) }, "sig"), /failed: \{"InstructionError"/);
 });
