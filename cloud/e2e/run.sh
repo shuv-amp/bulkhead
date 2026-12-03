@@ -27,6 +27,11 @@ VAULT=$(field vaultProgram); HARBOR=$(field harbor)
 
 echo "== starting solana-test-validator on :$PORT"
 rm -rf "$E/ledger"
+# A new chain: what the guardian saved on the last one (an incident it was
+# holding, the slot it last read the protocol at) is not this chain's. Left in
+# place, the guardian resumes that incident and refuses every read until the
+# new chain passes the old one's slot (finding 161).
+rm -f "$E/guardian.json.state.json" "$E/guardian.json.state.json.lock"
 args=(--reset --quiet --ledger "$E/ledger" --rpc-port "$PORT" --faucet-port $((PORT + 1001))
       --bpf-program "$VAULT" target/deploy/bulkhead_vault.so
       --bpf-program "$HARBOR" target/deploy/bulkhead_harbor.so)
