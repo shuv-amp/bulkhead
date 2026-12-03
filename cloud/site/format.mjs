@@ -109,3 +109,32 @@ export function splitUnits(raw, decimals = DECIMALS) {
 
 /** A whole number with thousands separators: 528779116n -> "528,779,116". */
 export const grouped = (n) => BigInt(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+
+/**
+ * An amount as a person reads it: at most `places` decimals, rounded half up,
+ * no trailing ".00": 462985975n -> "462.99", 1000000000n -> "1,000".
+ */
+export function money(raw, decimals = DECIMALS, places = 2) {
+  const v = typeof raw === "bigint" ? raw : BigInt(raw);
+  const neg = v < 0n;
+  const a = neg ? -v : v;
+  const unit = 10n ** BigInt(decimals - places);
+  const r = (a + unit / 2n) / unit; // in hundredths
+  const p = 10n ** BigInt(places);
+  const whole = (r / p).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const frac = (r % p).toString().padStart(places, "0");
+  return `${neg && r > 0n ? "−" : ""}${whole}${/^0+$/.test(frac) ? "" : `.${frac}`}`;
+}
+
+/** USDC with two decimals at most: "462.99 USDC". */
+export const usdc2 = (raw) => `${money(raw)} USDC`;
+
+/** A price in dollars, always two decimals: "$72.60". */
+export function dollars(raw) {
+  const v = BigInt(raw);
+  const c = (v + 5_000n) / 10_000n; // cents
+  return `$${(c / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${(c % 100n).toString().padStart(2, "0")}`;
+}
+
+/** Lamports as SOL with two decimals: "0.04 SOL". */
+export const sol2 = (lamports) => `${money(lamports, 9)} SOL`;

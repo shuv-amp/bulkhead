@@ -60,12 +60,13 @@ async function slip() {
           const sim = await simulate(rpc, signer.publicKey, [ix], live.world.venues.bulkhead.program);
           if (sim.outcome) {
             const o = sim.outcome;
+            dispatchEvent(new CustomEvent("visitor-deposit", { detail: { backed: o.backed, address: signer.address } }));
             $("slip-ask").textContent = `You ask for ${whole(free)} USDC.`;
             $("slip-ask").title = `${free} base units`;
             $("slip-lanes").replaceChildren(
               lane("yours", "you", "Your deposit", "Paid now, in this transaction", whole(o.backed), `${o.backed}`),
-              ...(o.instant > 0n ? [lane("rest", "+", "Your profit", "Paid now, within 2% an hour", whole(o.instant), `${o.instant}`)] : []),
-              ...(o.queued > 0n ? [lane("wait", "+", "Your profit", queuedWords(frozen, b?.frozenUntil, o.etaS), whole(o.queued), `${o.queued}`)] : []),
+              ...(o.instant > 0n ? [lane("rest", "2%", "Your profit", "Paid now, within 2% an hour", whole(o.instant), `${o.instant}`)] : []),
+              ...(o.queued > 0n ? [lane("wait", "6h", "Your profit", queuedWords(frozen, b?.frozenUntil, o.etaS), whole(o.queued), `${o.queued}`)] : []),
             );
             $("slip-note").textContent = "Your own account, asked of the program just now: nothing has been sent.";
             return;
@@ -79,7 +80,7 @@ async function slip() {
   $("slip-ask").textContent = "You ask for 1,240 USDC.";
   $("slip-lanes").replaceChildren(
     lane("yours", "you", "Your deposit", "Paid now, in this transaction", "1,000", "an example"),
-    frozen ? lane("wait", "+", "Your profit", queuedWords(true, b?.frozenUntil), "240", "an example") : lane("rest", "+", "Your profit", queuedWords(false), "240", "an example"),
+    frozen ? lane("wait", "6h", "Your profit", queuedWords(true, b?.frozenUntil), "240", "an example") : lane("rest", "2%", "Your profit", queuedWords(false), "240", "an example"),
   );
   $("slip-note").textContent = "An example. Make a key and deposit on the trade page, and this slip shows your own account.";
 }
@@ -99,7 +100,7 @@ async function flows() {
   const l = f.bounds.loose;
   const pct = (a, b) => Number((BigInt(a) * 10000n) / BigInt(b)) / 100;
   $("flows-days").textContent = String(ds.length);
-  $("flows-waited").textContent = `${NUM[s.queued] ?? s.queued} payout${s.queued === 1 ? "" : "s"} waited.`;
+  $("flows-waited").textContent = `${NUM[s.queued] ?? s.queued} payout${s.queued === 1 ? "" : "s"}\u00a0waited.`;
   const g = (n) => n.toLocaleString("en-US");
   $("flows-lede").replaceChildren(
     "We replayed every USDC movement of the mainnet account behind Ember, which Phoenix's documentation calls its proxy between USDC and Phoenix collateral, through Bulkhead's default limits. Of ",
@@ -144,6 +145,19 @@ async function flows() {
 
 // --- three numbers ------------------------------------------------------------------------------
 
+const HOURS = { 1: "One", 2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six", 12: "Twelve", 24: "Twenty-four", 48: "Forty-eight", 72: "Seventy-two", 96: "Ninety-six", 168: "A hundred and sixty-eight" };
+const word = (n) => HOURS[n] ?? String(n);
+
+/** The statement and its notes, from the vault's limits and the protocol's loosen delay. */
+function sayRules(L, loosenS) {
+  const per = (sec) => (sec === 3600 ? "an hour" : sec === 86400 ? "a day" : `every ${sec / 3600} hours`);
+  const q = L.minQueueDelayS / 3600;
+  const lo = loosenS / 3600;
+  // each phrase kept whole: no break inside "Seventy-two" or between a number and its unit
+  const nb = (t) => t.replace(/ /g, "\u00a0").replace(/-/g, "\u2011");
+  $("statement").textContent = [`${L.shortBps / 100}% ${per(L.shortWindowS)}.`, `${L.longBps / 100}% ${per(L.longWindowS)}.`, `${word(q)} hours in public.`, `${word(lo)} to change any of it.`].map((p, i) => (i < 3 ? nb(p) : p.replace(word(lo), nb(word(lo))))).join(" ");
+}
+
 async function rules() {
   if (live.mode !== "live") return;
   try {
@@ -151,11 +165,7 @@ async function rules() {
     const vault = decodeVault((await rpc.account(w.venues.bulkhead.vault, "confirmed", { owner: w.vaultProgram })).bytes);
     const vc = await new VaultClient(w.vaultProgram, w.venues.bulkhead.program).init();
     const protocol = decodeProtocol((await rpc.account(vc.protocol, "confirmed", { owner: w.vaultProgram })).bytes);
-    const L = vault.limits;
-    const per = (s) => (s === 3600 ? "an hour" : s === 86400 ? "a day" : `every ${s / 3600} hours`);
-    $("rule-rate").textContent = `${L.shortBps / 100}% ${per(L.shortWindowS)}, ${L.longBps / 100}% ${per(L.longWindowS)}`;
-    $("rule-queue").textContent = `${L.minQueueDelayS / 3600} hours in public`;
-    $("rule-loosen").textContent = `${protocol.loosenDelayS / 3600} hours to loosen`;
+    sayRules(vault.limits, protocol.loosenDelayS);
     $("rules-source").textContent = "Read just now from the vault and its protocol on chain.";
   } catch {
     $("rules-source").textContent = "The defaults. The vault could not be read just now.";
@@ -171,6 +181,11 @@ export function below() {
         rules();
         if (l.world && !l.world.recorded) for (const id of ["status-link2"]) $(id).href = document.getElementById("status-link").href;
         if (l.mode !== "live") $("rules-source").textContent = l.mode === "recording" ? "The defaults: the live vault cannot be read while the service is down." : "";
+      }
+      if (l.state?.venues?.bulkhead?.guardianCount) {
+        const b = l.state.venues.bulkhead;
+        const w = (n) => ["no", "one", "two", "three", "four", "five", "six", "seven", "eight"][n] ?? String(n);
+        $("quorum").textContent = `${w(b.threshold)} of ${w(b.guardianCount)}`;
       }
       if ((what === "init" || what === "state") && l.state && !started) {
         started = true;

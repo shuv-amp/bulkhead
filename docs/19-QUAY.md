@@ -149,6 +149,8 @@ cloud/e2e/quay.sh oracle-patient-off oracle-patient-watch       # some scenarios
 - It holds keys no real venue would put on one host: the venues' admin, oracle and resolver keys, a test mint's authority, and two guardian keys, with which its janitor unfreezes the Bulkhead venue once the guardian has frozen it and cancelled every ticket. A venue holding its own guardian quorum is not how a real venue is run: each guardian key belongs on its own host, under its own operator, and an unfreeze is a quorum of people deciding an incident is over (`07 §6`).
 - A theft spends the unbacked budget, which refills at its rate: in the run above, the service's second theft on the Bulkhead venue got 2.84 USDC unbacked, what had refilled since the first.
 
+`cloud/site/` is that web page: static files, no build step, no dependencies. On its first page a visitor holds one of the three keys and watches the same theft on both venues as the service streams it; on the second (`trade.html`) they deposit, trade both markets and withdraw on either venue, with a wallet or a throwaway key made in the browser. When the service does not answer, the first page plays a recorded run (`trace.json`) and says that it is a recording. `node cloud/site/serve.mjs` serves it locally and passes `/api/*` to the service. What the page concludes from the stream (the theft's reducer, each ship's sentence, the withdrawal preview) is tested in `cloud/test/site.test.mjs`; `cloud/site/DESIGN.md` describes how it is drawn.
+
 ## 12. On devnet
 
 Two copies of one binary, set up on 3 Dec 2026 by `cloud/deploy/quay.mjs`:

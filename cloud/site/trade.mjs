@@ -7,7 +7,10 @@ import { Api } from "./api.mjs";
 import { h, put, chainLink, sourced, dash, statusHref, carryApi } from "./ui.mjs";
 import { drawShip } from "./ship.mjs";
 import { whole } from "./story.mjs";
-import { usdc, units, price as fmtPrice, sol, signed, parseUnits, clock, duration, short } from "./format.mjs";
+import { usdc2 as usdc, units, dollars as fmtPrice, sol2 as sol, money, parseUnits, utc, duration, short } from "./format.mjs";
+// what a person reads: two decimals, dollars with cents, "20:48 UTC" (exact values stay in titles)
+const signed = (raw) => (BigInt(raw) > 0n ? `+${money(raw)}` : money(raw));
+const clock = (s) => utc(s, { seconds: false });
 import { chainOf, pageApiBase } from "./config.mjs";
 import { proxyRpc, venueClient, tokenAccountOf, tokenBalance, lamports, readBook, randomNonce, sendTx, simulate } from "./chain.mjs";
 import { makeThrowaway, loadThrowaway, forgetThrowaway, canMakeKey } from "./keys.mjs";
@@ -19,8 +22,8 @@ import { b58encode } from "../lib/solana.mjs";
 
 const api = new Api(pageApiBase());
 carryApi();
-drawShip(document.getElementById("ship-bulk"), 50);
-drawShip(document.getElementById("ship-plain"), 1);
+drawShip(document.getElementById("ship-bulk"), true);
+drawShip(document.getElementById("ship-plain"), false);
 /** The note at the top right: where the figures come from, or that they do not. */
 function setSource(text, quiet = false) {
   const n = document.getElementById("source");
@@ -93,11 +96,112 @@ async function refresh() {
 function renderKey() {
   $("key-none").hidden = !!signer;
   $("key-some").hidden = !signer;
-  for (const b of document.querySelectorAll("form button[type=submit], #w-max")) b.disabled = !signer || !world;
+  $("faucet").disabled = !signer || !world;
+  // once the wallet holds test USDC, the faucet is a quiet link: the ticket's action is the one filled button
+  const funded = !!signer && typeof balances.usdc === "bigint" && balances.usdc > 0n;
+  $("faucet").className = funded ? "textlink" : "btn btn--small";
+  $("faucet").textContent = !signer ? "Make a key first" : funded ? "Get more test USDC" : "Get test USDC";
+  nextSteps();
   if (!signer) return;
   put($("key-kind"), signer.kind === "wallet" ? `Wallet: ${signer.name}` : "A key made in this tab");
-  put($("key-address"), link("address", signer.address));
-  $("forget").textContent = signer.kind === "wallet" ? "Disconnect" : "Forget this key";
+  put($("key-address"), link("address", signer.address, short(signer.address)));
+  $("key-address").title = signer.kind === "wallet" ? `${signer.name}: ${signer.address}` : `A key made in this tab, for devnet only; it is gone when you close it. ${signer.address}`;
+  $("forget").textContent = signer.kind === "wallet" ? "Disconnect" : "Forget";
+}
+
+/** A disabled button names the step that comes first. */
+function nextSteps() {
+  const usdcHeld = balances.usdc !== undefined && balances.usdc !== null && balances.usdc > 0n;
+  const account = !!book?.trader;
+  for (const b of document.querySelectorAll("form button[type=submit]")) {
+    const form = b.closest("form").id;
+    let need = null;
+    if (!world) need = "The service is not answering";
+    else if (!signer) need = "Make a key first";
+    else if (form === "f-deposit" && !usdcHeld) need = "Get test USDC first";
+    else if (form !== "f-deposit" && !account) need = "Deposit first";
+    b.disabled = !!need;
+    b.textContent = need ?? b.dataset.label;
+  }
+  $("w-max").disabled = !signer || !account;
+}
+
+// --- the ticket's tabs, and the market buttons that open them ------------------------
+function tab(name) {
+  for (const t of ["deposit", "trade", "withdraw"]) {
+    $(`tab-${t}`).setAttribute("aria-selected", String(t === name));
+    $(`tab-${t}`).tabIndex = t === name ? 0 : -1;
+    $(t === "trade" ? "pane-trade" : `f-${t}`).hidden = t !== name;
+  }
+}
+const TABS = ["deposit", "trade", "withdraw"];
+for (const t of TABS) {
+  $(`tab-${t}`).addEventListener("click", () => tab(t));
+  $(`tab-${t}`).addEventListener("keydown", (e) => {
+    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const next = TABS[(TABS.indexOf(t) + step + TABS.length) % TABS.length];
+    tab(next);
+    $(`tab-${next}`).focus();
+  });
+}
+// the first page's "you" on a frozen ship links here, to the withdrawal
+if (location.hash === "#withdraw") tab("withdraw");
+for (const b of document.querySelectorAll("[data-pick]")) {
+  b.addEventListener("click", () => {
+    const pick = b.dataset.pick;
+    const perp = pick === "long" || pick === "short";
+    tab("trade");
+    $("f-perp").hidden = !perp;
+    $("f-event").hidden = perp;
+    const input = document.querySelector(`#${perp ? "f-perp" : "f-event"} input[name=side][value=${pick}]`);
+    input.checked = true;
+    (perp ? renderPerpQuote : renderEventQuote)();
+    $(perp ? "p-size" : "e-spend").focus();
+  });
+}
+
+// --- the markets: SOL's price and its last minutes, the yes/no prices -----------------
+const priceHistory = { plain: [], bulkhead: [] };
+function renderMarkets() {
+  const pid = perpId();
+  if (book && pid !== null) {
+    const m = book.markets.get(pid);
+    put($("sol-price"), fmtPrice(m.price));
+    $("sol-price").title = `${units(m.price)} USDC, posted at ${new Date(m.priceAt * 1000).toISOString()}`;
+    const h = priceHistory[venue];
+    if (!h.length || h.at(-1).at !== m.priceAt) h.push({ at: m.priceAt, price: m.price });
+    while (h.length > 120) h.shift();
+    if (state) put($("sol-age"), `Posted ${duration(Math.max(0, state.clockS - m.priceAt))} ago by the venue's price keeper`);
+    spark(h);
+  }
+  const eid = eventId();
+  if (book && eid !== null) {
+    const m = book.markets.get(eid);
+    const cents = (p) => `${(Number(p) / 10_000).toFixed(0)}¢`;
+    put($("yes-btn"), `YES ${cents(m.price)}`);
+    put($("no-btn"), `NO ${cents(1_000_000n - m.price)}`);
+    put($("ev-id"), `#${eid}`);
+    put($("ev-price-text"), cents(m.price));
+  }
+}
+function spark(h) {
+  const svg = $("spark");
+  svg.replaceChildren();
+  const ps = h.map((x) => Number(x.price));
+  // a line only once the price has moved: a flat one reads as a rule
+  if (h.length < 2 || new Set(ps).size < 2) return;
+  const lo = Math.min(...ps);
+  const hi = Math.max(...ps);
+  const span = hi - lo;
+  const t0 = h[0].at;
+  const t1 = h.at(-1).at || t0 + 1;
+  const pts = h.map((x) => `${(((x.at - t0) / Math.max(1, t1 - t0)) * 300).toFixed(1)},${(span ? 42 - ((Number(x.price) - lo) / span) * 36 : 24).toFixed(1)}`).join(" ");
+  const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+  line.setAttribute("points", pts);
+  line.setAttribute("class", "spark__line");
+  svg.append(line);
 }
 
 function render() {
@@ -110,6 +214,8 @@ function render() {
     put($("key-usdc"), balances.usdc === undefined ? dash() : balances.usdc === null ? h("span", { class: "muted" }, "no token account yet: use the faucet") : sourced(cluster(), tokens, usdc(balances.usdc)));
   }
   renderAccount();
+  renderMarkets();
+  nextSteps();
   renderPerpQuote();
   renderEventQuote();
 }
@@ -122,14 +228,14 @@ function renderAccount() {
   if (!signer) {
     put($("a-figure"), "—");
     $("a-lanes").replaceChildren();
-    for (const id of ["a-collateral", "a-equity", "a-required", "a-free"]) put($(id), dash());
+    put($("a-equity"), dash());
     rows.replaceChildren(h("tr", {}, h("td", { colspan: 8, class: "muted" }, "Make a key or connect a wallet first.")));
     return;
   }
   if (!t) {
     put($("a-figure"), "—");
     $("a-lanes").replaceChildren();
-    for (const id of ["a-collateral", "a-equity", "a-required", "a-free"]) put($(id), h("span", { class: "muted" }, "no account yet"));
+    put($("a-equity"), h("span", { class: "muted" }, "no account yet"));
     rows.replaceChildren(h("tr", {}, h("td", { colspan: 8, class: "muted" }, `No account on ${NAMES[venue]} yet: your first deposit opens one.`)));
     return;
   }
@@ -138,10 +244,9 @@ function renderAccount() {
   put($("a-figure"), whole(t.collateral), h("small", {}, "USDC"));
   $("a-figure").title = `${t.collateral} base units of collateral`;
   lanes(t, m);
-  put($("a-collateral"), sourced(cluster(), at, usdc(t.collateral)));
-  put($("a-equity"), h("span", { class: "num" }, usdc(m.equity)));
-  put($("a-required"), h("span", { class: "num" }, usdc(m.required)));
-  put($("a-free"), h("span", { class: "num" }, usdc(m.free)), m.liquidatable ? h("span", { class: "sig" }, " · below maintenance: liquidatable") : "");
+  // the discs say what is yours, the profit and the margin; the card adds only what they do not, in the same whole USDC
+  put($("a-equity"), sourced(cluster(), at, `${whole(m.equity)} USDC`), m.liquidatable ? h("span", { class: "sig" }, " · below maintenance: liquidatable") : "");
+  $("a-equity").title = `${m.equity} base units: collateral ${t.collateral}, margin held ${m.required}, free ${m.free}`;
   const list = positionRows(t, book.markets);
   if (!list.length) {
     rows.replaceChildren(h("tr", {}, h("td", { colspan: 8, class: "muted" }, "No open positions.")));
@@ -244,7 +349,7 @@ function renderEventQuote() {
   const id = eventId();
   if (!book || id === null) return put(out, fact("Price", book ? h("span", { class: "muted" }, "no open market") : dash()));
   const m = book.markets.get(id);
-  put($("e-title"), `Yes/no market #${id}`);
+  put($("e-title"), `Yes or no, market #${id}`);
   const base = [fact("YES costs", [sourced(cluster(), m.address, fmtPrice(m.price)), h("span", { class: "muted" }, ` · NO ${fmtPrice(1_000_000n - m.price)}`)]), fact("A share pays", "$1 if it is right, $0 if not")];
   const input = eventInput();
   if (input.error || !$("e-spend").value) return put(out, ...base);
@@ -513,11 +618,11 @@ $("faucet").addEventListener("click", async () => {
 function renderWallets(list) {
   const box = $("wallets");
   if (!list.length) {
-    put($("wallet-note"), "No wallet found in this browser. A key made in this tab works the same way.");
+    put($("wallet-note"), "");
     box.replaceChildren();
     return;
   }
-  put($("wallet-note"), cluster() === "devnet" ? "Your wallet must be on devnet." : "This service runs on a local validator: a wallet must support it, or use a key made in this tab.");
+  put($("wallet-note"), cluster() === "devnet" ? "" : "This exchange runs on a local validator: a wallet must support one, or use a test key made in this tab.");
   box.replaceChildren(
     ...list.map((w) =>
       h("button", {

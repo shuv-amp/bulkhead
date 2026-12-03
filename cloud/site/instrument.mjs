@@ -5,7 +5,7 @@
 
 import { drawShip, KEYS, keyButton } from "./ship.mjs";
 import { initial, reduce, recordedRun } from "./timeline.mjs";
-import { cells, lostOf, beforeOf, shareOf, SINK, COMPARTMENTS, BREACH, wetSpan, verdict, doorWords, whole, waterline, bulkheadNote, burstCapacity } from "./story.mjs";
+import { cells, lostOf, beforeOf, shareOf, SINK, COMPARTMENTS, doorCells, pct1, verdict, doorWords, whole, waterline, bulkheadNote, plainNote, allowanceShort, allowanceState, allowanceReason, caption, burstCapacity } from "./story.mjs";
 import { api, live, rpc, loadTrace, refreshHistory, refreshState } from "./live.mjs";
 import { explorer } from "./config.mjs";
 import { roll, reduced } from "./motion.mjs";
@@ -29,23 +29,46 @@ const h = (tag, attrs = {}, ...kids) => {
 };
 
 const RESTING = {
-  plain: { head: "One account.", body: "Whoever holds the admin key can lift the withdrawal limit and take everything in it." },
-  bulkhead: { head: "Fifty compartments.", body: "At most 2% of what isn't yours leaves in an hour, whatever key asks. Your own deposit is never held." },
+  plain: { head: "One account.", body: () => "It has a withdrawal limit, and its admin key can lift it." },
+  bulkhead: { head: "Fifty compartments.", body: (r) => `At most ${r.short} of what isn't yours leaves in an hour, ${r.long} a day if no guardian acts, whatever key asks. Your own deposit is never held.` },
 };
 
 export function instrument() {
-  const ships = { plain: drawShip($("plain"), 1), bulkhead: drawShip($("bulk"), COMPARTMENTS) };
+  const ships = { plain: drawShip($("plain"), false), bulkhead: drawShip($("bulk"), true) };
   const berth = { plain: document.querySelector(".berth--plain"), bulkhead: document.querySelector(".berth--bulkhead") };
   const keysBox = $("keys");
   const hold = $("hold");
   const state = { running: false, key: null, runs: {}, frozenLive: null, capacity: null, shortBps: null, told: false };
 
   // --- resting ------------------------------------------------------------------------------
+  const rates = () => ({ short: state.shortBps ? `${state.shortBps / 100}%` : "2%", long: state.longBps ? `${state.longBps / 100}%` : "5%" });
   const resting = (v) => {
     const r = RESTING[v];
-    const extra = v === "bulkhead" ? lastRobbed() : null;
-    $(`v-${v}`).replaceChildren(h("b", { text: r.head }), h("p", {}, r.body, extra ? ` ${extra}` : ""));
+    const extra = v === "bulkhead" ? allowanceWhy() ?? lastRobbed() : null;
+    fade($(`v-${v}`), [h("b", { text: r.head }), h("p", {}, r.body(rates()), extra ? ` ${extra}` : "")]);
   };
+  /** Minutes since the last robbery of the Bulkhead venue on record, or null. */
+  function sinceLast() {
+    const t = (live.history ?? []).find((x) => x.venue === "bulkhead" && x.totals);
+    return t ? Math.max(1, Math.round((Date.now() - Date.parse(t.endedAt ?? t.startedAt)) / 60_000)) : null;
+  }
+  /** Why a key can take less than the full burst right now, from the bucket that binds. */
+  function allowanceWhy() {
+    const b = live.state?.venues?.bulkhead;
+    if (live.mode !== "live" || !b || !state.allowanceNow || !allowanceShort(b.unbackedAvailableNow, state.capacity)) return null;
+    return allowanceReason(state.allowanceNow, sinceLast(), { shortPct: rates().short, longPct: rates().long });
+  }
+  /** The vault's two buckets now (read through the proxy). */
+  async function readAllowance() {
+    try {
+      const w = live.world;
+      const vault = decodeVault((await rpc.account(w.venues.bulkhead.vault, "confirmed", { owner: w.vaultProgram })).bytes);
+      state.allowanceNow = allowanceState(vault, live.state.venues.bulkhead.vaultBalance, live.state.clockS);
+    } catch {
+      // the reason is left unsaid rather than guessed
+    }
+    return state.allowanceNow;
+  }
   function lastRobbed() {
     const t = (live.history ?? []).find((x) => x.venue === "bulkhead" && x.totals);
     if (!t) return null;
@@ -54,7 +77,41 @@ export function instrument() {
     const got = BigInt(t.totals.stolen ?? 0);
     return `Last robbed ${when}; the thief got ${got === 0n ? "nothing" : `${whole(got)} USDC`}.`;
   }
+  /** Replaces a verdict block's content with a 240 ms fade, never a jump. */
+  function fade(el, kids) {
+    if (reduced() || !el.childElementCount) {
+      el.replaceChildren(...kids);
+      return;
+    }
+    el.classList.add("is-swapping");
+    setTimeout(() => {
+      el.replaceChildren(...kids);
+      el.classList.remove("is-swapping");
+    }, 120);
+  }
   for (const v of VENUES) resting(v);
+
+  // --- sinking: list bow-down, then go under the sea's hard line; refloat in 900 ms --------------
+  function sink(v, on) {
+    const b = berth[v];
+    const svg = b.querySelector(".ship svg");
+    if (on === b.classList.contains("is-sunk")) return;
+    if (on) {
+      svg.style.transition = "none";
+      svg.style.transform = "";
+      b.classList.add("is-sunk");
+      return;
+    }
+    // hold the sunk pose inline, drop the animation, then let it rise
+    svg.style.transition = "none";
+    svg.style.transform = getComputedStyle(svg).transform;
+    b.classList.remove("is-sunk");
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      svg.style.transition = "";
+      svg.style.transform = "none";
+      setTimeout(() => (svg.style.transform = ""), 950);
+    }));
+  }
 
   // --- the waterline: each berth keeps the line its ship had afloat ----------------------------
   const placeSea = () => {
@@ -75,6 +132,11 @@ export function instrument() {
     return b;
   });
   requestAnimationFrame(() => requestAnimationFrame(() => keysBox.classList.add("is-in")));
+  if (!reduced()) setTimeout(() => {
+    if (state.running) return;
+    buttons[0].classList.add("is-nudged");
+    setTimeout(() => buttons[0].classList.remove("is-nudged"), 700);
+  }, 2400);
   const say = (...parts) => hold.replaceChildren(...parts);
   const sayIdle = () => say(h("b", { text: "Hold a key to turn it." }), live.mode === "recording" ? " This plays a recording of a real run." : " Real transactions, test money.");
   sayIdle();
@@ -131,24 +193,33 @@ export function instrument() {
   }
 
   // --- a theft ---------------------------------------------------------------------------------
-  async function fire(b) {
+  async function fire(b, { recorded = false } = {}) {
     if (state.running) return;
     const key = b.dataset.key;
-    Object.assign(state, { running: true, key, runs: {}, frozenLive: null, told: false });
+    const onChain = live.mode === "live" && !recorded;
+    const b0 = live.state?.venues?.bulkhead;
+    const a0 = state.allowanceNow;
+    const notFull = onChain && !!b0 && allowanceShort(b0.unbackedAvailableNow, state.capacity);
+    const allowance = notFull && a0 && (a0.binding === "day" || sinceLast() !== null) ? { minutes: sinceLast(), binding: a0.binding } : null;
+    Object.assign(state, { running: true, key, runs: {}, frozenLive: null, told: false, allowance, notFull, onChain, lastCaption: {}, dipped: false });
+    // on a phone, bring the second ship into view if it is not
+    const r = berth.bulkhead.querySelector(".ship").getBoundingClientRect();
+    if (r.bottom > innerHeight) berth.bulkhead.querySelector(".ship").scrollIntoView({ block: "end", behavior: reduced() ? "auto" : "smooth" });
     b.classList.add("is-turned");
     keysBox.classList.add("is-running");
     for (const x of buttons) x.setAttribute("aria-disabled", "true");
-    say(h("b", { text: `The ${key} key is turned.` }), live.mode === "recording" ? " Playing the recorded run on both ships." : " Watching both ships.");
+    await labelRecording(!onChain); // the mark says "recording" until a live theft replaces its verdicts
+    say(h("b", { text: `The ${key} key is turned.` }), onChain ? " Watching both ships." : ` Playing the recorded run${state.recordedOn ? ` of ${state.recordedOn}` : ""} on both ships.`);
     document.querySelector(".hero").classList.add("is-running");
     for (const v of VENUES) {
       state.runs[v] = { st: initial(v), events: [], log: false };
-      berth[v].classList.remove("is-sunk");
-      $(`v-${v}`).replaceChildren(h("b", { text: v === "plain" ? "Waiting for the first transaction." : "Waiting for the first transaction." }), h("p", { text: v === "plain" ? "The thief's first steps: a fresh account, then the key." : "Same key, same steps, on Bulkhead." }));
+      sink(v, false);
+      fade($(`v-${v}`), [h("b", { text: "The key is turning." }), h("p", { text: v === "plain" ? "The thief's first transaction is on its way." : "The same key, the same steps, on Bulkhead." })]);
       draw(v);
     }
-    const watch = live.mode === "live" ? setInterval(watchFreeze, 1000) : null;
+    const watch = onChain ? setInterval(watchFreeze, 1000) : null;
     try {
-      if (live.mode === "live") {
+      if (onChain) {
         await Promise.all(VENUES.map((v) => api.rob({ venue: v, key }, (e) => take(v, e)).catch((err) => take(v, { event: "error", data: { error: `${err.message}${err.retryAfterS ? ` Try again in ${duration(err.retryAfterS)}.` : ""}` } }))));
       } else await playRecording(key);
     } finally {
@@ -161,12 +232,13 @@ export function instrument() {
       if (!state.told) tell();
       // the demo's janitor has put both exchanges back: the ships rest dry again
       for (const v of VENUES) if (state.runs[v]?.st.janitor.length) {
-        berth[v].classList.remove("is-sunk");
+        sink(v, false);
         ships[v].set(Array.from({ length: v === "plain" ? 1 : COMPARTMENTS }, () => ({ wet: 0, queued: false })));
-        ships[v].mark(null);
+        ships[v].doors(null);
+        ships.plain.spent(false);
         state.drawnDoors = null;
       }
-      if (VENUES.some((v) => state.runs[v]?.st.janitor.length)) say(h("b", { text: "Both thefts are counted above." }), " The demo has put both exchanges back for the next visitor. Hold a key to run another.");
+      if (VENUES.some((v) => state.runs[v]?.st.janitor.length)) say(h("b", { text: "Both thefts are counted above." }), onChain ? " The demo has put both exchanges back for the next visitor. Hold a key to run another." : live.mode === "live" ? " That was a recording. Hold a key to run it live." : " That was a recording.");
       refreshHistory().then(refreshState);
     }
   }
@@ -229,31 +301,64 @@ export function instrument() {
     const lost = lostOf(st);
     if (v === "plain") {
       const level = before ? shareOf(lost, before) : 0;
-      ships.plain.set([{ wet: level, queued: false }]);
-      berth.plain.classList.toggle("is-sunk", level >= SINK);
-      if (st.tally.now !== null) note("plain", `${whole(st.tally.now)} USDC, one hold`, `${st.tally.now} base units`);
+      ships.plain.set([{ wet: level, queued: false }], { percent: before ? pct1(lost, before) : null });
+      sink("plain", level >= SINK);
+      // while its own limit is spent, an ember bar sits on its deck
+      const last = [...st.steps].reverse().find((x) => x.kind === "payout");
+      ships.plain.spent(last?.error?.name === "BudgetExhausted" && !st.janitor.some((j) => j.step === "setBudget"));
+      if (st.tally.now !== null) note("plain", `${whole(st.tally.now)} USDC`, `${st.tally.now} base units`);
     } else {
       const d = st.done;
       const pending = d ? (d.queued > (d.cancelled ?? 0n) ? d.queued - d.cancelled : 0n) : st.tally.queued;
       const cs = cells(lost, pending, before ?? 0n);
       ships.bulkhead.set(cs);
-      const frozen = !!(d?.frozenSeenAt ?? state.frozenLive);
+      const frozenNow = !!(d?.frozenSeenAt ?? state.frozenLive);
+      if (frozenNow && !state.dipped) {
+        // the doors drop: the hull dips 3 px and settles
+        state.dipped = true;
+        const svg = berth.bulkhead.querySelector(".ship svg");
+        svg.classList.remove("is-dipping");
+        void svg.getBoundingClientRect();
+        svg.classList.add("is-dipping");
+        navigator.vibrate?.(20);
+      }
+      if (st.tally.now !== null) note("bulkhead", `${whole(st.tally.now)} USDC`, `${st.tally.now} base units`);
+      const frozen = frozenNow;
+      drawYou();
       const wetOrQueued = cs.some((c) => c.wet > 0 || c.queued);
       if (wetOrQueued || frozen) {
-        const [a, b] = wetSpan(cs, BREACH);
-        const words = doorWords(d) ?? (frozen ? "doors shut" : `the ${state.key} key's breach`);
-        if (state.drawnDoors !== `${a}-${b}-${frozen}-${words}`) {
-          state.drawnDoors = `${a}-${b}-${frozen}-${words}`;
-          ships.bulkhead.mark(a, b, words, frozen);
+        const ids = doorCells(cs);
+        // on a narrow screen the marker says it short, on one line; the log says it in full
+        const narrow = matchMedia("(max-width: 860px)").matches;
+        const words = doorWords(d, { short: narrow }) ?? (frozen ? "doors shut" : narrow ? "the breach" : `the ${state.key} key's breach`);
+        const sig = `${ids.join(",")}-${frozen}-${words}`;
+        if (state.drawnDoors !== sig) {
+          state.drawnDoors = sig;
+          ships.bulkhead.doors(ids, words, frozen);
         }
-      } else ships.bulkhead.mark(null);
+      } else ships.bulkhead.doors(null);
     }
     if (st.error) $(`v-${v}`).replaceChildren(h("b", { text: "This theft did not run." }), h("p", { text: st.error }));
     else if (!state.told && !st.done) {
-      // while it runs, the caption narrates what the stream says, step by step
-      const landed = st.steps.filter((x) => x.signature).length;
-      const last = st.steps.at(-1);
-      if (last) $(`v-${v}`).replaceChildren(h("b", { text: `${landed} transaction${landed === 1 ? "" : "s"} landed.` }), h("p", { text: last.label }));
+      // while it runs, the caption says what the step in hand did
+      const c = caption(v, st.steps.at(-1), lost);
+      if (c) {
+        const box = $(`v-${v}`);
+        if (c.figure !== undefined) {
+          let fig = box.querySelector(".fig");
+          if (!fig || state.lastCaption[v] !== "taking") {
+            fig = h("span", { class: "fig" });
+            box.replaceChildren(h("b", {}, `${c.head} `, fig, c.tail), h("p", { text: c.body }));
+            roll(fig, 0n, (x) => whole(x));
+            state.lastCaption[v] = "taking";
+          }
+          roll(fig, c.figure, (x) => whole(x));
+          box.querySelector("p").textContent = c.body;
+        } else if (state.lastCaption[v] !== c.head) {
+          state.lastCaption[v] = c.head;
+          fade(box, [h("b", { text: c.head }), h("p", { text: c.body })]);
+        }
+      }
     }
   }
 
@@ -268,10 +373,12 @@ export function instrument() {
     state.told = true;
     // the plain venue's refill: from its live state, or from the recording's own world
     const perS = run0PerS();
+    const p = state.runs.plain?.st;
+    const nextDoor = p?.done ? { lost: lostOf(p), emptied: p.done.vaultAfter === 0n } : null;
     for (const v of VENUES) {
       const run = state.runs[v];
       if (!run?.st.done) continue;
-      const vd = verdict({ venue: v, key: state.key, st: run.st, budgetPerS: perS });
+      const vd = verdict({ venue: v, key: state.key, st: run.st, budgetPerS: perS, allowance: v === "bulkhead" ? state.allowance : null, nextDoor: v === "bulkhead" ? nextDoor : null });
       if (!vd) continue;
       const fig = h("span", { class: "fig", title: `${vd.exact}` });
       const head = vd.amount === 0n ? h("b", {}, vd.head, vd.em ? [" ", h("em", { text: vd.em })] : null) : h("b", {}, "Lost ", fig, " USDC.", vd.em ? [" ", h("em", { text: vd.em })] : null);
@@ -283,24 +390,42 @@ export function instrument() {
         list.hidden = !open;
         more.setAttribute("aria-expanded", String(open));
         more.textContent = open ? "Hide the transactions" : `See the ${txs} transaction${txs === 1 ? "" : "s"}`;
-        if (open && !list.childElementCount) fillLog(list, run.st);
+        if (open && !list.childElementCount) {
+          // what the body had no room for, and the freeze in full, head the log
+          const door = v === "bulkhead" ? doorWords(run.st.done) : null;
+          const summary = [...(door ? [`${door[0].toUpperCase()}${door.slice(1)}.`] : []), ...vd.more];
+          if (summary.length) list.append(h("li", { class: "txlog__summary" }, h("span", { text: summary.join(" ") })));
+          fillLog(list, run.st);
+        }
       });
       const parts = [head, h("p", { text: vd.body }), more, list];
-      if (v === "bulkhead" && (run.st.done.frozenSeenAt || live.state?.venues?.bulkhead?.frozen)) {
+      if (v === "bulkhead" && state.notFull) {
+        // a vault robbed a little earlier shows less than a full one would: the recording shows a full one
+        const q = new URLSearchParams(location.search);
+        q.set("rob", state.key);
+        const a = h("a", { href: `?${q}#instrument`, text: "Watch the robbery of a full vault" });
+        a.addEventListener("click", (e) => {
+          e.preventDefault();
+          const k = buttons.find((x) => x.dataset.key === state.key);
+          if (k && !state.running) fire(k, { recorded: true });
+        });
+        parts.push(h("p", { class: "onward onward--quiet" }, a));
+      }
+      if (v === "bulkhead" && state.onChain && (run.st.done.frozenSeenAt || live.state?.venues?.bulkhead?.frozen)) {
         const api = new URLSearchParams(location.search).get("api");
         parts.push(h("p", { class: "onward" }, h("a", { href: `trade.html?venue=bulkhead${api ? `&api=${encodeURIComponent(api)}` : ""}`, text: "Now take your own deposit out of the frozen exchange" })));
       }
-      $(`v-${v}`).replaceChildren(...parts);
+      fade($(`v-${v}`), parts);
       if (vd.amount > 0n) {
         roll(fig, 0n, (x) => whole(x));
-        roll(fig, vd.amount, (x) => whole(x), { unit: 1_000_000n });
+        setTimeout(() => roll(fig, vd.amount, (x) => whole(x), { unit: 1_000_000n }), reduced() ? 0 : 130);
       }
     }
     say(h("b", { text: "Both thefts are counted." }), " The verdicts are under the ships.");
   }
 
   function run0PerS() {
-    if (live.mode === "recording") {
+    if (!state.onChain) {
       const r = live.trace?.world?.plain?.budgetPerS;
       return r ? BigInt(r) : null;
     }
@@ -313,8 +438,46 @@ export function instrument() {
     for (const s of st.steps) {
       const href = s.signature ? explorer(live.world?.cluster, "tx", s.signature) : null;
       const sig = s.signature ? (href ? h("a", { href, rel: "noopener", text: short(s.signature) }) : h("span", { title: s.signature, text: short(s.signature) })) : "";
-      list.append(h("li", { class: s.error ? "refused" : null }, h("time", { text: s.at ? `+${((s.at - t0) / 1000).toFixed(1)} s` : "" }), h("span", { text: s.label }), h("span", { class: "sig" }, sig)));
+      const c = caption(st.venue, s, 0n);
+      const said = c.figure !== undefined ? `Asked for ${whole(s.amount ?? 0n)} USDC; paid at once.` : `${c.head}${c.body ? ` ${c.body}` : ""}`;
+      // the service's own words, with exact amounts and times, are the row's title
+      list.append(h("li", { class: s.error ? "refused" : null, title: s.label }, h("time", { text: s.at ? `+${((s.at - t0) / 1000).toFixed(1)} s` : "" }), h("span", { text: said }), h("span", { class: "sig" }, sig)));
     }
+  }
+
+  /** While a recording plays over a live page, the live mark says so, with the run's date. */
+  async function labelRecording(on) {
+    const n = $("live-note");
+    if (on) {
+      const t = await loadTrace();
+      const at = t?.startedAt ? new Date(t.startedAt) : null;
+      state.recordedOn = at && !Number.isNaN(at.getTime()) ? at.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) : null;
+      state.liveLabel = state.liveLabel ?? { cls: n.className, text: n.lastChild.textContent };
+      n.className = "live is-recording";
+      n.lastChild.textContent = `A recording of a real run${state.recordedOn ? `, ${state.recordedOn}` : ""}`;
+    } else if (state.liveLabel) {
+      n.className = state.liveLabel.cls;
+      n.lastChild.textContent = state.liveLabel.text;
+      state.liveLabel = null;
+    }
+  }
+
+  // ?rob=admin|oracle|resolver plays that key's recorded run once the page is up
+  const robParam = new URLSearchParams(location.search).get("rob");
+  let robbedOnLoad = false;
+
+  // --- the visitor's own deposit: a brass "you" on the frozen ship's deck ------------------------
+  addEventListener("visitor-deposit", (e) => {
+    state.visitor = e.detail;
+    drawYou();
+  });
+  function drawYou() {
+    const v = state.visitor;
+    const frozen = !!live.state?.venues?.bulkhead?.frozen || !!state.frozenLive;
+    const show = live.mode === "live" && v && v.backed > 0n && frozen && (!state.running || state.onChain);
+    const api = new URLSearchParams(location.search).get("api");
+    const href = `trade.html?venue=bulkhead${api ? `&api=${encodeURIComponent(api)}` : ""}#withdraw`;
+    ships.bulkhead.you(show ? href : null, show ? `Your deposit here, ${whole(v.backed)} USDC, leaves at once while the exchange is frozen. Press to withdraw it.` : "");
   }
 
   // --- live labels -------------------------------------------------------------------------------
@@ -325,6 +488,7 @@ export function instrument() {
       const vault = decodeVault((await rpc.account(w.venues.bulkhead.vault, "confirmed", { owner: w.vaultProgram })).bytes);
       state.capacity = burstCapacity(vault, live.state.venues.bulkhead.vaultBalance, live.state.clockS);
       state.shortBps = vault.limits.shortBps;
+      state.longBps = vault.limits.longBps;
     } catch {
       // the note says what a thief could take, without the share
     }
@@ -340,18 +504,25 @@ export function instrument() {
           for (const b of buttons) b.disabled = true;
           say(h("b", { text: "The service is not answering," }), " and no recording could be loaded. The ships below are drawn without figures.");
         } else sayIdle();
+        const k = buttons.find((x) => x.dataset.key === robParam);
+        if (k && !robbedOnLoad && l.mode !== "down") {
+          robbedOnLoad = true;
+          setTimeout(() => fire(k, { recorded: true }), reduced() ? 0 : 900);
+        }
       }
       if (state.running) return;
       const quiet = !Object.keys(state.runs).length; // a theft's verdicts stay until the next one
       if (quiet && (what === "history" || what === "init")) resting("bulkhead");
+      if (what === "state") drawYou();
       if (l.state && (what === "state" || what === "init" || what === "history")) {
         const p = l.state.venues.plain;
         const b = l.state.venues.bulkhead;
-        note("plain", `${whole(p.custody)} USDC, one hold`, `${p.custody} base units in its token account`);
+        note("plain", plainNote(p.custody), `${p.custody} base units in its token account; its admin key can lift its limit and take all of it`);
         await capacity();
+        if (l.mode === "live" && what !== "history") await readAllowance();
         // a recording's state is not "right now"
-        if (l.mode === "recording") note("bulkhead", `${whole(b.unbackedAvailableNow)} USDC could leave at once`, `${b.unbackedAvailableNow} base units, in the recorded run`);
-        else note("bulkhead", bulkheadNote(b.unbackedAvailableNow, state.capacity, state.shortBps), `${b.unbackedAvailableNow} base units could leave unbacked at once, of ${b.vaultBalance} in the vault`);
+        note("bulkhead", bulkheadNote(b.vaultBalance, b.unbackedAvailableNow, l.mode === "recording"), `${b.vaultBalance} base units in the vault; ${b.unbackedAvailableNow} could leave unbacked at once`);
+        if (quiet && what === "state" && allowanceWhy()) resting("bulkhead");
       }
     },
   };

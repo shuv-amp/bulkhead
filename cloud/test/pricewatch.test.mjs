@@ -497,40 +497,44 @@ const READERS = {
   rejecting: async () => { throw new Error("socket hang up"); },
 };
 
-for (const [what, failing] of Object.entries(READERS)) {
-  test(`a ${what} reference read costs the loop nothing: the watch goes blind and the outflow rules freeze as before`, async () => {
-    let unhandled = null;
-    const onUnhandled = (e) => { unhandled = e; };
-    process.on("unhandledRejection", onUnhandled);
-    try {
-      const readAccount = (address) => (address === SOL_USD_ACCOUNT ? failing() : Promise.resolve(owned(market({ price: 1_000_000n }))));
-      const sampler = new PriceSampler([WATCH], { readAccount, everyMs: 1_000, timeoutMs: 50 });
-      const t0 = performance.now();
-      assert.equal(sampler.take(0), null, "nothing finished yet; a sample started");
-      assert.ok(performance.now() - t0 < 20, `take() waited ${performance.now() - t0} ms`);
-      assert.ok(sampler.inflight);
-      assert.equal(sampler.take(10), null, "one sample at a time");
-      const waited = performance.now();
-      await sampler.inflight;
-      assert.ok(performance.now() - waited < 500, "bounded by timeoutMs");
-      const got = sampler.take(20);
-      assert.equal(got.accounts.get(SOL_USD_ACCOUNT), undefined);
-      assert.match(got.errors.get(SOL_USD_ACCOUNT), what === "hanging" ? /^RPC: no answer within 50 ms$/ : /^RPC: (boom|socket hang up)$/);
-      const s = newState();
-      const r = priceWatchCheck(s, [{ ...WATCH, confirmations: 1 }], got, NOW);
-      assert.deepEqual(r.actions, []);
-      assert.match(r.lines[0].msg, /is blind: the reference account could not be read \(RPC: /);
-      assert.equal(s.freezing, false);
-      // The outflow rules, on the same state: as the burst test in policy.test.mjs.
-      assert.deepEqual(assess(s, release(150_000n, NOW), { ...FIG, now: NOW }), []);
-      assert.deepEqual(assess(s, release(50_000n, NOW + 60), { ...FIG, now: NOW + 60 }).map((a) => a.type), ["freeze"]);
-      await new Promise((r) => setTimeout(r, 20));
-    } finally {
-      process.off("unhandledRejection", onUnhandled);
-    }
-    assert.equal(unhandled, null);
-  });
+/** A reference read that fails this way costs the loop nothing: the watch goes blind and the outflow rules freeze as before. */
+async function failedReadCostsNothing(what) {
+  const failing = READERS[what];
+  let unhandled = null;
+  const onUnhandled = (e) => { unhandled = e; };
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const readAccount = (address) => (address === SOL_USD_ACCOUNT ? failing() : Promise.resolve(owned(market({ price: 1_000_000n }))));
+    const sampler = new PriceSampler([WATCH], { readAccount, everyMs: 1_000, timeoutMs: 50 });
+    const t0 = performance.now();
+    assert.equal(sampler.take(0), null, "nothing finished yet; a sample started");
+    assert.ok(performance.now() - t0 < 20, `take() waited ${performance.now() - t0} ms`);
+    assert.ok(sampler.inflight);
+    assert.equal(sampler.take(10), null, "one sample at a time");
+    const waited = performance.now();
+    await sampler.inflight;
+    assert.ok(performance.now() - waited < 500, "bounded by timeoutMs");
+    const got = sampler.take(20);
+    assert.equal(got.accounts.get(SOL_USD_ACCOUNT), undefined);
+    assert.match(got.errors.get(SOL_USD_ACCOUNT), what === "hanging" ? /^RPC: no answer within 50 ms$/ : /^RPC: (boom|socket hang up)$/);
+    const s = newState();
+    const r = priceWatchCheck(s, [{ ...WATCH, confirmations: 1 }], got, NOW);
+    assert.deepEqual(r.actions, []);
+    assert.match(r.lines[0].msg, /is blind: the reference account could not be read \(RPC: /);
+    assert.equal(s.freezing, false);
+    // The outflow rules, on the same state: as the burst test in policy.test.mjs.
+    assert.deepEqual(assess(s, release(150_000n, NOW), { ...FIG, now: NOW }), []);
+    assert.deepEqual(assess(s, release(50_000n, NOW + 60), { ...FIG, now: NOW + 60 }).map((a) => a.type), ["freeze"]);
+    await new Promise((r) => setTimeout(r, 20));
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+  assert.equal(unhandled, null);
 }
+
+test("a hanging reference read costs the loop nothing: the watch goes blind and the outflow rules freeze as before", () => failedReadCostsNothing("hanging"));
+test("a throwing reference read costs the loop nothing: the watch goes blind and the outflow rules freeze as before", () => failedReadCostsNothing("throwing"));
+test("a rejecting reference read costs the loop nothing: the watch goes blind and the outflow rules freeze as before", () => failedReadCostsNothing("rejecting"));
 
 test("a sample starts only every everyMs, and a hanging watched account is bounded like the reference", async () => {
   const sampler = new PriceSampler([WATCH], { readAccount: (a) => (a === SOL_USD_ACCOUNT ? Promise.resolve(pyth()) : new Promise(() => {})), everyMs: 1_000, timeoutMs: 50 });

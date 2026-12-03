@@ -8,7 +8,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { units, usdc, signed, parseUnits, millis, percent, duration, short } from "../site/format.mjs";
+import { units, usdc, signed, parseUnits, millis, percent, duration, short, money, usdc2, dollars, sol2, utc } from "../site/format.mjs";
 import { parseSse, Api } from "../site/api.mjs";
 import { apiBase, explorer } from "../site/config.mjs";
 import { nameOf, explain, explainName } from "../site/errors.mjs";
@@ -21,7 +21,7 @@ import { errorName } from "../deploy/errors.mjs";
 import { sseFrame } from "../demo/server.mjs";
 import { compileMessage, b58encode, key } from "../lib/solana.mjs";
 import { KIND, ONE, freeCollateral, initialMargin, traderMargin, openMarketIds } from "../lib/quay.mjs";
-import { cells, dryCount, wetSpan, whole, shareWords, secs, verdict as sayVerdict, doorWords, waterline, lostOf, burstCapacity, bulkheadNote, dots, COMPARTMENTS, BREACH, SINK, shareOf } from "../site/story.mjs";
+import { cells, dryCount, floodOrder, doorCells, drawnLevel, pct1, whole, shareWords, secs, verdict as sayVerdict, doorWords, caption, waterline, lostOf, stillOwed, burstCapacity, allowanceState, allowanceReason, allowanceShort, plainNote, bulkheadNote, dots, COMPARTMENTS, COLS, DECKS, BREACH, SINK, shareOf } from "../site/story.mjs";
 
 const TRACE = JSON.parse(readFileSync(new URL("../site/trace.json", import.meta.url), "utf8"));
 const U64_MAX = (1n << 64n) - 1n;
@@ -41,6 +41,19 @@ test("amounts are formatted from BigInt with every digit, never through a float"
   assert.equal(signed(0n), "0");
   assert.equal(signed(-1n), "−0.000001");
   assert.equal(short("6M2ieXxD8tkufn8J7xFu51tPmDfcrFfcJtM1Vg86HLcB"), "6M2i…HLcB");
+});
+
+test("on screen, USDC and SOL show two decimals, prices in dollars and cents, times to the minute in UTC", () => {
+  assert.equal(money(72_597_195n), "72.60");
+  assert.equal(dollars(72_597_195n), "$72.60");
+  assert.equal(dollars(290_388_780n), "$290.39");
+  assert.equal(usdc2(1_234_567_891n), "1,234.57 USDC");
+  assert.equal(usdc2(1_000_000_000n), "1,000 USDC", "whole amounts drop the .00");
+  assert.equal(usdc2(4_995_000n), "5 USDC", "rounded half up");
+  assert.equal(money(-2_500_000n), "−2.50");
+  assert.equal(sol2(50_000_000n), "0.05 SOL");
+  assert.equal(utc(1_796_286_225, { seconds: false }), "08:23 UTC");
+  assert.equal(utc(1_796_286_225), "08:23:45 UTC");
 });
 
 test("typed amounts parse to base units exactly, and anything else is refused", () => {
@@ -204,27 +217,46 @@ test("whole USDC rounds half up and groups; the share is said in words to a tent
   assert.equal(secs(2_249), "2.2 s");
 });
 
-test("water fills compartments of 2% from the breach, a part to its share; the queued amount outlines the next ones", () => {
+test("the hold is 10 columns by 5 decks; water floods from the breach along the bottom deck, then the deck above", () => {
+  assert.equal(COLS * DECKS, COMPARTMENTS);
+  const order = floodOrder();
+  assert.equal(order.length, 50);
+  assert.equal(new Set(order).size, 50, "every compartment once");
+  // the bottom deck first, outward from the breach column, nearer side first on a tie
+  assert.deepEqual(order.slice(0, 10), [4, 3, 5, 2, 6, 1, 7, 0, 8, 9].map((c) => 40 + c));
+  assert.deepEqual(order.slice(10, 12), [34, 33]);
   const before = 1_000_000_000_000n; // 1,000,000 USDC: a compartment is 20,000
   let cs = cells(0n, 0n, before);
   assert.equal(cs.length, COMPARTMENTS);
   assert.equal(dryCount(cs), 50);
-  assert.deepEqual(wetSpan(cs), [BREACH, BREACH]);
+  assert.deepEqual(doorCells(cs), [(DECKS - 1) * COLS + BREACH], "nothing wet: the doors are drawn at the breach");
+  assert.deepEqual([cs[44].col, cs[44].deck], [BREACH, DECKS - 1], "a cell's index is deck × 10 + column");
   cs = cells(20_000_000_000n, 0n, before);
-  assert.equal(cs[BREACH].wet, 1);
+  assert.equal(cs[44].wet, 1);
   assert.equal(dryCount(cs), 49);
+  assert.deepEqual(doorCells(cs), [44]);
+  // a part fills to its share; the queued amount outlines the next compartments in the flood order
   cs = cells(30_000_000_000n, 30_000_000_000n, before);
-  assert.deepEqual(cs.slice(BREACH, BREACH + 4).map((c) => [c.wet, c.queued]), [[1, false], [0.5, false], [0, true], [0, true]]);
-  assert.deepEqual(wetSpan(cs), [BREACH, BREACH + 1]);
-  // past the bow, the water carries on from the stern
-  cs = cells(before, 0n, before);
-  assert.equal(dryCount(cs), 0);
+  assert.deepEqual([44, 43, 45, 42, 46].map((i) => [cs[i].wet, cs[i].queued]), [[1, false], [0.5, false], [0, true], [0, true], [0, false]]);
+  assert.deepEqual(doorCells(cs), [43, 44]);
+  // 27 compartments: the two bottom decks, then seven of the third from the breach outward
   cs = cells((before * 27n) / 50n, 0n, before);
-  assert.equal(cs[0].wet, 1);
-  assert.equal(cs[1].wet, 0);
+  assert.equal(dryCount(cs), 23);
+  for (let i = 30; i < 50; i++) assert.equal(cs[i].wet, 1, `cell ${i}`);
+  assert.deepEqual([20, 21, 27, 28].map((i) => cs[i].wet), [0, 1, 1, 0]);
+  assert.equal(dryCount(cells(before, 0n, before)), 0);
+  assert.equal(dryCount(cells(1n, 0n, 0n)), 50, "no vault, no water");
   // the plain hold: one compartment to the share lost; it sinks at 99%
   assert.equal(shareOf(990_000n, 1_000_000n) >= SINK, true);
   assert.equal(shareOf(10_000n, 1_000_000n) >= SINK, false);
+  // a small loss is drawn at least 3 units deep, with its true percentage beside it
+  assert.equal(drawnLevel(0.008, 3 / 90), 3 / 90);
+  assert.equal(drawnLevel(0, 3 / 90), 0);
+  assert.equal(drawnLevel(0.5, 3 / 90), 0.5);
+  assert.equal(pct1(8n, 1_000n), "0.8%");
+  assert.equal(pct1(10_000_000_000n, 1_005_000_000_000n), "1.0%");
+  assert.equal(pct1(0n, 1_000n), "0.0%");
+  assert.equal(pct1(1n, 0n), "");
 });
 
 test("the sea meets each berth at 62% of its own ship's layout box, so a sunk ship keeps the line it had afloat", () => {
@@ -233,6 +265,9 @@ test("the sea meets each berth at 62% of its own ship's layout box, so a sunk sh
   // the ship's transform is not part of its layout box: the same inputs before and after it sinks
   assert.equal(waterline(120, 100), waterline(120, 100));
 });
+
+/** Sentences in a verdict body: full stops that end one (not a decimal point). */
+const sentences = (t) => (t.match(/\.(\s|$)/g) ?? []).length;
 
 const KEYS3 = [["admin", null], ["oracle", "left"], ["oracle", "oneTransaction"], ["oracle", "patient"], ["resolver", null]];
 
@@ -243,37 +278,182 @@ test("every verdict sentence is supported by the recorded totals, for each key a
     if (!rec) continue;
     const st = replayRecorded(rec, venue);
     const d = st.done;
-    const v = sayVerdict({ venue, key, st, budgetPerS: BigInt(TRACE.world.plain.budgetPerS) });
+    const perS = BigInt(TRACE.world.plain.budgetPerS);
+    const v = sayVerdict({ venue, key, st, budgetPerS: perS });
     seen.push(`${venue}/${key}/${variant}`);
     // the figure is what the venue lost: the service's own count of other people's money
     assert.equal(v.amount, d.stolen, `${venue} ${key}`);
     assert.equal(v.amount, lostOf(st), `${venue} ${key}: the water and the figure agree`);
+    assert.equal(v.exact, `${d.stolen} base units`);
     if (d.stolen === 0n) assert.equal(v.head, "Lost nothing.");
     else assert.equal(v.head, `Lost ${whole(d.stolen)} USDC.`);
     if (d.vaultAfter === 0n) assert.equal(v.em, "All of it.");
     if (venue === "plain") {
       const last = [...st.steps].reverse().find((s) => s.kind === "payout");
-      // a refusal is only said when the stream shows the last request refused for the budget
-      assert.equal(/withdrawal limit is now spent/.test(v.body), last?.error?.name === "BudgetExhausted" && d.vaultAfter !== 0n);
+      const spent = last?.error?.name === "BudgetExhausted" && d.vaultAfter !== 0n;
+      // a spent limit is only said when the stream shows the last request refused for it, with the refill read from the world
+      assert.equal(v.spent, spent);
+      if (spent && key === "oracle") assert.equal(v.em, "So far.");
+      if (spent && key !== "oracle") assert.equal(v.em, "Its limit ran out for everyone.");
+      if (spent) assert.ok(v.body.includes(`${whole(perS * 3600n)} USDC an hour`), v.body);
       assert.equal(/emptied the account/.test(v.body), d.vaultAfter === 0n);
+      if (d.vaultAfter === 0n) assert.ok(v.body.endsWith(`${st.steps.filter((s) => s.signature).length} transactions.`));
       assert.equal(doorWords(d), null, "the plain ship has no doors");
     } else {
       const frozen = d.frozenSeenAt !== null;
-      assert.equal(/^Frozen/.test(v.body), frozen, `${key} ${variant}: frozen is said exactly when it was seen`);
-      if (frozen && !d.frozenBeforeFirstPayout && d.frozenAfterMs >= 50) assert.ok(v.body.includes(secs(d.frozenAfterMs)));
-      if (d.frozenBeforeFirstPayout) assert.match(v.body, /before the first payout/);
+      // the marker says the freeze; its words name a payout only when something was paid
+      assert.equal(/^doors shut/.test(doorWords(d) ?? ""), frozen, `${key} ${variant}`);
+      if (frozen && d.paid === 0n) assert.ok(!/after the first payout|first payout landed/.test(doorWords(d)), doorWords(d));
+      if (frozen && !d.frozenBeforeFirstPayout && d.frozenAfterMs >= 50) assert.ok(doorWords(d).includes(secs(d.frozenAfterMs)));
+      if (d.frozenBeforeFirstPayout) assert.equal(doorWords(d), "doors shut before any payout");
+      // "Lost nothing" says what stopped it
+      if (d.stolen === 0n && frozen) assert.match(v.body, /froze it before any payout|guardian cancelled|^Frozen within/);
+      if (/guardian cancelled/.test(v.body)) assert.ok(d.queued > 0n && d.cancelled >= d.queued);
+      assert.equal(/beyond its own stake/.test(v.body), d.stolen === 0n && (d.deposited ?? 0n) > 0n && d.queued > 0n && d.cancelled >= d.queued && !(frozen && d.frozenBeforeFirstPayout));
+      assert.equal(/lifted the exchange's own limit/.test(v.body), st.steps.some((s) => s.step === "lift budget" && !s.error));
+      const said = [v.body, ...v.more].join(" ");
+      assert.equal(/false profit/.test(said), key === "oracle" && (stillOwed(st) ?? 0n) > 0n);
+      if (/false profit/.test(said)) assert.ok(said.includes(`${whole(stillOwed(st))} USDC of false profit`));
+      assert.ok(sentences(v.body) <= 3, v.body);
       assert.ok(v.body.includes(`${dryCount(cells(d.stolen, 0n, d.vaultBefore))} compartment`), v.body);
       if (/slowly/.test(v.body)) assert.ok(st.steps.some((s) => s.step === "pacing"));
+      assert.equal(/^Not frozen/.test(v.body), !frozen && d.stolen > 0n);
     }
   }
   assert.ok(seen.length >= 8, seen.join(", "));
+  // the admin key on Bulkhead, in the recording: 2% of a full vault, and the limit it lifted is said
+  const admin = sayVerdict({ venue: "bulkhead", key: "admin", st: replayRecorded(recordedRun(TRACE, { venue: "bulkhead", key: "admin" }), "bulkhead") });
+  assert.equal(admin.head, "Lost 20,000 USDC.");
+  assert.equal(admin.em, "Two percent.");
+  assert.match(admin.body, /^The key lifted the exchange's own limit in one transaction; the vault's takes at least 72 hours to loosen, in public\. 49 compartments dry\.$/);
+  // when the allowance was not full as the key turned, the verdict says why, from the bucket that bound
+  const st = replayRecorded(recordedRun(TRACE, { venue: "bulkhead", key: "resolver" }), "bulkhead");
+  assert.match(sayVerdict({ venue: "bulkhead", key: "resolver", st, allowance: { minutes: 12, binding: "hour" } }).body, /The last robbery, 12 minutes ago, had used the hourly 2%; this is what was left\./);
+  assert.match(sayVerdict({ venue: "bulkhead", key: "resolver", st, allowance: { minutes: null, binding: "day" } }).body, /Earlier requests today, queued ones included, had used the vault's 5% for the day/);
 });
 
-test("the Bulkhead ship's note says what a thief could take now; the burst is the program's own capacity", () => {
-  assert.equal(bulkheadNote(91_000_000n, 200_000_000_000n, 200), "a thief could take 91 USDC right now");
-  assert.equal(bulkheadNote(200_000_000_000n, 200_000_000_000n, 200), "200,000 USDC, 2%");
-  const vault = { refBalance: 1_000_000_000_000n, refUpdatedS: 1_000, refInitialized: true, low: { prev: 1_000_000_000_000n, cur: 1_000_000_000_000n, window: 0n }, limits: { shortBps: 200, shortWindowS: 3600, longBps: 500, longWindowS: 86400, minQueueDelayS: 21600, shortFloor: 0n, longFloor: 0n, shortCap: 0n, longCap: 0n } };
-  assert.equal(burstCapacity(vault, 1_000_000_000_000n, 1_000), 20_000_000_000n);
+test("the ordinary ship's verdict says what differs: the oracle key can come back, the resolver's take held everyone else", () => {
+  const perS = BigInt(TRACE.world.plain.budgetPerS);
+  const rate = `${whole(perS * 3600n)} USDC an hour`;
+  // oracle, the limit held (the last request refused for the budget): "So far.", nothing shuts the door
+  const oracle = replayRecorded(recordedRun(TRACE, { venue: "plain", key: "oracle", variant: "left" }), "plain");
+  assert.equal([...oracle.steps].reverse().find((s) => s.kind === "payout").error?.name, "BudgetExhausted");
+  let v = sayVerdict({ venue: "plain", key: "oracle", st: oracle, budgetPerS: perS });
+  assert.equal(v.head, "Lost 10,000 USDC.");
+  assert.equal(v.em, "So far.");
+  assert.equal(v.body, `A false price let the thief withdraw false profit. The exchange's limit held, and refills at ${rate} with nothing to shut the door: while the key is stolen, the thief can come back for more.`);
+  // without the refill rate, the sentence stands without a figure
+  assert.match(sayVerdict({ venue: "plain", key: "oracle", st: oracle }).body, /limit held, and refills with nothing to shut the door/);
+  // resolver, the limit spent: past tense, and honest traders wait
+  const resolver = replayRecorded(recordedRun(TRACE, { venue: "plain", key: "resolver" }), "plain");
+  v = sayVerdict({ venue: "plain", key: "resolver", st: resolver, budgetPerS: perS });
+  assert.equal(v.em, "Its limit ran out for everyone.");
+  assert.equal(v.body, `A rigged resolution let the thief collect winnings it never earned. The limit counts every withdrawal, deposits included, so honest traders wait while it refills, at ${rate}.`);
+  // resolver, the limit not spent: the share in words and the first sentence only
+  const unspent = { ...resolver, steps: resolver.steps.filter((s) => !(s.kind === "payout" && s.error)) };
+  v = sayVerdict({ venue: "plain", key: "resolver", st: unspent, budgetPerS: perS });
+  assert.equal(v.em, shareWords(resolver.done.stolen, resolver.done.vaultBefore, resolver.done.vaultAfter));
+  assert.equal(v.body, "A rigged resolution let the thief collect winnings it never earned.");
+  assert.equal(v.spent, false);
+});
+
+test("the Bulkhead verdict says why next door lost less, only when it did and was not emptied; the body keeps three sentences", () => {
+  const NEXT = "Next door lost less because its limit counts deposits too, honest ones included; here a deposit never waits.";
+  const plainOf = (key, variant = null) => replayRecorded(recordedRun(TRACE, { venue: "plain", key, variant }), "plain");
+  const bulkOf = (key, variant = null) => replayRecorded(recordedRun(TRACE, { venue: "bulkhead", key, variant }), "bulkhead");
+  const door = (p) => ({ lost: lostOf(p), emptied: p.done.vaultAfter === 0n });
+  // resolver: the ordinary ship lost 10,000, Bulkhead 20,000 (its stake beyond, the burst): said
+  let b = bulkOf("resolver");
+  let p = plainOf("resolver");
+  assert.ok(lostOf(p) < b.done.stolen && p.done.vaultAfter > 0n);
+  let v = sayVerdict({ venue: "bulkhead", key: "resolver", st: b, nextDoor: door(p) });
+  assert.ok(v.body.includes(NEXT), v.body);
+  assert.ok(v.body.indexOf(NEXT) < v.body.indexOf("compartments dry"), "ahead of the dry compartments");
+  // admin: the ordinary ship was emptied: not said
+  v = sayVerdict({ venue: "bulkhead", key: "admin", st: bulkOf("admin"), nextDoor: door(plainOf("admin")) });
+  assert.ok(!v.body.includes("Next door"), v.body);
+  // the same loss, or more next door: not said
+  v = sayVerdict({ venue: "bulkhead", key: "resolver", st: b, nextDoor: { lost: b.done.stolen, emptied: false } });
+  assert.ok(!v.body.includes("Next door"));
+  v = sayVerdict({ venue: "bulkhead", key: "resolver", st: b, nextDoor: null });
+  assert.ok(!v.body.includes("Next door"));
+  // oracle, when Bulkhead lost more than next door: this sentence wins, the false profit goes to the log's summary
+  const o = bulkOf("oracle", "left");
+  const lost = 20_000_000_000n;
+  const robbed = { ...o, done: { ...o.done, stolen: lost, vaultAfter: o.done.vaultBefore - lost, frozenBeforeFirstPayout: false, frozenAfterMs: 500, paid: lost } };
+  v = sayVerdict({ venue: "bulkhead", key: "oracle", st: robbed, nextDoor: { lost: 10_000_000_000n, emptied: false } });
+  assert.ok(v.body.includes(NEXT), v.body);
+  assert.ok(!v.body.includes("false profit"), v.body);
+  assert.equal(v.more.length, 1);
+  assert.match(v.more[0], /USDC of false profit/);
+  assert.ok(sentences(v.body) <= 3, v.body);
+  // with an allowance reason, the next-door sentence, the false profit: still three sentences
+  v = sayVerdict({ venue: "bulkhead", key: "oracle", st: robbed, nextDoor: { lost: 10_000_000_000n, emptied: false }, allowance: { minutes: 12, binding: "hour" } });
+  assert.ok(sentences(v.body) <= 3, v.body);
+  assert.match(v.body, /^The last robbery, 12 minutes ago/);
+  assert.ok(v.body.includes(NEXT));
+  assert.equal(v.more.length, 1);
+  assert.match(v.more[0], /false profit/);
+  // a theft that was not frozen spends one sentence on that: the next-door sentence still fits, the lift goes to the log
+  const unfrozen = { ...robbed, done: { ...robbed.done, frozenSeenAt: null, frozenAfterMs: null }, steps: [...robbed.steps, { step: "lift budget", kind: "budget" }] };
+  v = sayVerdict({ venue: "bulkhead", key: "oracle", st: unfrozen, nextDoor: { lost: 10_000_000_000n, emptied: false } });
+  assert.ok(v.body.startsWith("Not frozen.") && v.body.includes(NEXT), v.body);
+  assert.equal(sentences(v.body), 3);
+  assert.ok(v.more.some((m) => /lifted the exchange's own limit/.test(m)) && v.more.some((m) => /false profit/.test(m)));
+});
+
+test("the marker and the captions say what the stream showed, in sentences", () => {
+  assert.equal(doorWords(null), null);
+  assert.equal(doorWords({ frozenSeenAt: null }), null);
+  assert.equal(doorWords({ frozenSeenAt: 5, frozenAfterMs: 1_800, paid: 0n }), "doors shut 1.8 s after the first request");
+  assert.equal(doorWords({ frozenSeenAt: 5, frozenAfterMs: 1_800, paid: 10n }), "doors shut 1.8 s after the first payout");
+  assert.equal(doorWords({ frozenSeenAt: 5, frozenAfterMs: 20, paid: 10n }), "doors shut as the first payout landed");
+  assert.equal(doorWords({ frozenSeenAt: 5, frozenAfterMs: 900, frozenBeforeFirstPayout: true, paid: 0n }), "doors shut before any payout");
+  // on a narrow screen, one short line; the full sentence goes to the log
+  assert.equal(doorWords({ frozenSeenAt: 5, frozenAfterMs: 300, paid: 10n }, { short: true }), "doors shut in 0.3 s");
+  assert.equal(doorWords({ frozenSeenAt: 5, frozenAfterMs: 20, paid: 10n }, { short: true }), "doors shut at once");
+  assert.equal(doorWords({ frozenSeenAt: 5, frozenAfterMs: 900, frozenBeforeFirstPayout: true, paid: 0n }, { short: true }), "shut before any payout");
+  // the plain ship's payout: a rolling figure, the running loss
+  const plain = caption("plain", { kind: "payout", amount: 20_000_000_000n }, 410_000_000_000n);
+  assert.deepEqual([plain.head, plain.figure, plain.tail], ["Taking", 410_000_000_000n, " USDC…"]);
+  assert.equal(plain.body, "Asked for 20,000 USDC; paid at once.");
+  // the Bulkhead ship's: what the vault did with the request
+  const q = { backed: 0n, instant: 0n, queued: 10_000_000_000n };
+  assert.equal(caption("bulkhead", { kind: "payout", amount: 10_000_000_000n, outcome: q }, 0n).head, "Asked for 10,000 USDC. Queued, not paid.");
+  assert.equal(caption("bulkhead", { kind: "payout", amount: 10_000_000_000n, outcome: { backed: 10_000_000_000n, instant: 0n, queued: 0n } }, 0n).head, "Asked for 10,000 USDC. Its own stake back.");
+  assert.equal(caption("bulkhead", { kind: "payout", amount: 30_000_000_000n, outcome: { backed: 0n, instant: 20_000_000_000n, queued: 10_000_000_000n } }, 0n).body, "20,000 paid, 10,000 waits in the public queue.");
+  assert.equal(caption("plain", { kind: "payout", amount: 1n, error: { name: "BudgetExhausted" } }, 0n).body, "The exchange's own limit is spent.");
+  assert.equal(caption("bulkhead", { step: "false price", price: 290_400_000n }, 0n).body, "$290.40 for SOL, about four times the real one.");
+  assert.equal(caption("bulkhead", { step: "something new", label: "The service's words" }, 0n).head, "The service's words");
+  assert.equal(caption("plain", null, 0n), null);
+  // every step of every recorded theft has a caption
+  for (const sc of TRACE.scenarios) for (const r of sc.runs) if (r.totals) for (const s of r.steps ?? []) assert.ok(caption(r.venue, { ...s, amount: s.amount === undefined ? undefined : BigInt(s.amount) }, 0n)?.head, `${s.step}`);
+});
+
+const VAULT = { refBalance: 1_000_000_000_000n, refUpdatedS: 1_000, refInitialized: true, low: { prev: 1_000_000_000_000n, cur: 1_000_000_000_000n, window: 0n }, tatShortMs: 0n, tatLongMs: 0n, limits: { shortBps: 200, shortWindowS: 3600, longBps: 500, longWindowS: 86400, minQueueDelayS: 21600, shortFloor: 0n, longFloor: 0n, shortCap: 0n, longCap: 0n } };
+
+test("the ships' notes say the balance first and what a key can take; the allowance says which bucket binds", () => {
+  assert.equal(plainNote(10_000_000_000_000n), "10,000,000 USDC · a key can take all of it");
+  assert.equal(bulkheadNote(10_000_000_000_000n, 200_000_000_000n), "10,000,000 USDC · a key can take 200,000 right now");
+  assert.equal(bulkheadNote(1_005_000_000_000n, 20_100_000_000n, true), "1,005,000 USDC · in the recording, a key could take 20,100");
+  assert.equal(burstCapacity(VAULT, 1_000_000_000_000n, 1_000), 20_000_000_000n);
+  // full: both buckets at capacity, the hourly one binds
+  let a = allowanceState(VAULT, 1_000_000_000_000n, 1_000);
+  assert.deepEqual([a.short, a.long, a.binding], [20_000_000_000n, 50_000_000_000n, "hour"]);
+  assert.equal(allowanceShort(a.short, 20_000_000_000n), false);
+  // half an hour after a full burst: half the hourly bucket back
+  a = allowanceState({ ...VAULT, tatShortMs: 1_000_000n + 3_600_000n, tatLongMs: 1_000_000n + 1_728_000n }, 1_000_000_000_000n, 1_000 + 1_800);
+  assert.equal(a.short, 10_000_000_000n);
+  assert.equal(a.binding, "hour");
+  assert.equal(allowanceShort(a.short, 20_000_000_000n), true);
+  assert.equal(allowanceReason(a, 30), "The last robbery, 30 minutes ago, used the hourly 2%; it refills at 2% an hour.");
+  assert.equal(allowanceReason(a, null), "The hourly 2% is not full; it refills at 2% an hour.");
+  // the day's 5% nearly spent: it binds, though the hour is full again
+  a = allowanceState({ ...VAULT, tatLongMs: 1_000_000n + 82_080_000n }, 1_000_000_000_000n, 1_000);
+  assert.equal(a.long, 2_500_000_000n);
+  assert.equal(a.binding, "day");
+  assert.equal(allowanceReason(a, 300), "Earlier requests today, queued ones included, used the vault's 5% for the day; it refills at 5% a day.");
+  assert.equal(allowanceReason(null, 3), null);
 });
 
 test("the 380 dots are flows.json's days, the waited ones its queued payouts, and the totals match the evidence", () => {

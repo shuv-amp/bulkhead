@@ -255,7 +255,7 @@ programs/harbor/        a deliberately naive demo protocol whose custody is a Bu
 programs/quay/          a margin venue whose custody is a Bulkhead vault, or a plain token account to compare
 programs/tests/         LiteSVM: scenarios, negative tests, compute, the program-vs-model differential
 cloud/                  zero-dependency JavaScript: client, guardian bot, status page, end-to-end attack,
-                        deployment and live-cluster checks
+                        deployment and live-cluster checks, Quay's demo service and its site
 tools/floor_check.py    read-only report on any upgradeable program
 tools/calibrate.py      a token account's real history replayed through the limits: what would have queued
 tools/claims.py         the counts README and docs/ state, checked against the tree (scripts/check.sh)

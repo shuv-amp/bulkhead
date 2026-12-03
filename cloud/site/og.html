@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1200">
+<meta name="robots" content="noindex">
+<title>Bulkhead · the sharing image</title>
+<link rel="stylesheet" href="site.css">
+<style>
+  /* The page the sharing image (og.png, 1200×630) is rendered from, once, in a headless browser:
+     the two ships after the recorded admin-key theft. Nothing here is typed in; it is the recording. */
+  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; background: var(--paper); }
+  .og { position: relative; width: 1200px; height: 630px; }
+  .og .mark { position: absolute; left: 64px; top: 44px; font-size: 26px; }
+  .og h1 { position: absolute; left: 64px; top: 92px; margin: 0; padding: 0; font-size: 92px; }
+  .og h1 em { color: var(--ember); }
+  .og .sea { position: absolute; left: 0; right: 0; bottom: 0; height: 286px; background: var(--sea); z-index: 2; }
+  /* the sunk ship is behind the sea, the floating one in front of it, as on the first page */
+  .og .boat { position: absolute; top: 262px; width: 520px; z-index: 3; }
+  .og .boat svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .og .boat--plain { left: 48px; z-index: 1; }
+  .og .boat--plain svg { transform-origin: 0% 62%; transform: translateY(28%) rotate(7deg); }
+  .og .boat--bulk { left: 632px; }
+  .og .say { position: absolute; bottom: 44px; width: 500px; z-index: 4; color: var(--sea-ink); }
+  .og .say small { display: block; font: 500 17px var(--ui); color: var(--sea-ink-2); margin-bottom: 6px; }
+  .og .say b { display: block; font-family: var(--speak); font-weight: 480; font-variation-settings: "SOFT" 60, "opsz" 36; font-size: 40px; line-height: 1.05; letter-spacing: -0.022em; font-variant-numeric: lining-nums; }
+  .og .say em { display: block; color: var(--ember-on-sea); }
+  .og .say--bulk em { color: var(--sea-ink); }
+  .og .say--plain { left: 64px; }
+  .og .say--bulk { left: 648px; }
+  .og .ship { animation: none; padding: 0; }
+</style>
+</head>
+<body>
+<div class="og">
+  <span class="mark"><svg viewBox="0 0 30 22" width="34" aria-hidden="true"><path d="M0 2h30c-1.4 7.5-4.6 18-9 18H5.5C2.4 20 0 17.6 0 14.5z" fill="#1C1A17"/><rect x="4" y="5.5" width="5" height="11" rx="1" fill="#F3EDE2"/><rect x="10.5" y="5.5" width="5" height="11" rx="1" fill="#C9441C"/><path d="M17 5.5h7.6c-.9 4-2.3 8.4-4.1 11H17z" fill="#F3EDE2"/></svg>Bulkhead</span>
+  <h1>Steal the keys. <em>You get&nbsp;2%.</em></h1>
+  <div class="boat boat--plain"><svg id="og-plain" viewBox="-4 -12 648 166" aria-hidden="true"></svg></div>
+  <div class="boat boat--bulk"><svg id="og-bulk" viewBox="-4 -12 648 166" aria-hidden="true"></svg></div>
+  <div class="sea"></div>
+  <p class="say say--plain" id="say-plain"></p>
+  <p class="say say--bulk" id="say-bulk"></p>
+</div>
+<script type="module">
+  import { drawShip } from "./ship.mjs";
+  import { recordedRun, replay } from "./timeline.mjs";
+  import { cells, lostOf, beforeOf, shareOf, doorCells, dryCount, whole } from "./story.mjs";
+  const trace = await (await fetch("./trace.json")).json();
+  const run = (venue) => replay(venue, recordedRun(trace, { venue, key: "admin" }).events);
+  const plain = run("plain");
+  const bulk = run("bulkhead");
+  const lp = lostOf(plain), lb = lostOf(bulk);
+  drawShip(document.getElementById("og-plain"), false).set([{ wet: shareOf(lp, beforeOf(plain)), queued: false }]);
+  const cs = cells(lb, 0n, beforeOf(bulk));
+  const b = drawShip(document.getElementById("og-bulk"), true);
+  b.set(cs);
+  b.doors(doorCells(cs), null, true);
+  const say = (id, who, lost, em) => {
+    const p = document.getElementById(id);
+    p.innerHTML = "";
+    const s = document.createElement("small"); s.textContent = who;
+    const t = document.createElement("b"); t.textContent = `Lost ${whole(lost)} USDC. `;
+    const e = document.createElement("em"); e.textContent = em; t.append(e);
+    p.append(s, t);
+  };
+  say("say-plain", "An ordinary exchange, admin key stolen", lp, lp >= beforeOf(plain) ? "All of it." : "");
+  say("say-bulk", "The same exchange on Bulkhead, the same key", lb, `${dryCount(cs)} compartments dry.`);
+  document.body.dataset.ready = "1";
+</script>
+</body>
+</html>
