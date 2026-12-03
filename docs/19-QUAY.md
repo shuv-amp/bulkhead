@@ -12,7 +12,7 @@ The tests are in `programs/tests/tests/quay.rs` (26 Quay tests, LiteSVM: the rea
 - **Account-based positions only.** A position lives in its trader's account and cannot be transferred. A transferable position (a token) would need backing to move with it, and that hook is not built (`07 §7`).
 - **The unbacked budget is shared.** Profit, winnings and admin payouts all draw on the Vault's one limiter. Anyone who can make profit, real or wash-traded (two accounts on opposite sides of the same market cost nothing here, with no fees), can use it up and push honest profit withdrawals into the queue for at least 6 hours. Own deposits are not affected: they never touch the limiter.
 - **The venue's own budget still applies under Bulkhead.** `withdraw`, `admin_payout` and `pool_withdraw` spend the venue's budget in both custody modes, own deposits included. A Bulkhead venue that sets one holds its traders' own money with it, as the plain venue does (§5). The Bulkhead venue in the tests sets none (`budget_max = u64::MAX`) and relies on the Vault, except in the admin-key test, where the thief lifts it.
-- **Devnet, not audited.** Quay has not been deployed to devnet; it has run on LiteSVM and on a local validator only. No part of it has been reviewed outside this repository.
+- **Devnet, not audited.** Quay runs on devnet (§12) under an upgrade key the team holds. No part of it has been reviewed outside this repository.
 
 ## 2. Two custody modes
 
@@ -149,9 +149,27 @@ cloud/e2e/quay.sh oracle-patient-off oracle-patient-watch       # some scenarios
 - It holds keys no real venue would put on one host: the venues' admin, oracle and resolver keys, a test mint's authority, and two guardian keys, with which its janitor unfreezes the Bulkhead venue once the guardian has frozen it and cancelled every ticket. A venue holding its own guardian quorum is not how a real venue is run: each guardian key belongs on its own host, under its own operator, and an unfreeze is a quorum of people deciding an incident is over (`07 §6`).
 - A theft spends the unbacked budget, which refills at its rate: in the run above, the service's second theft on the Bulkhead venue got 2.84 USDC unbacked, what had refilled since the first.
 
-## 12. Not built
+## 12. On devnet
+
+Two copies of one binary, set up on 3 Dec 2026 by `cloud/deploy/quay.mjs`:
+
+| | Address |
+|---|---|
+| Quay, custody in the Vault | [`439Hg1MBsqiRWTcvbw4mHkxoFcJSfJzWyY6pweBDv3AW`](https://explorer.solana.com/address/439Hg1MBsqiRWTcvbw4mHkxoFcJSfJzWyY6pweBDv3AW?cluster=devnet) |
+| Its protocol in the Vault `HK5FbaLt…WCY1b` | [`3147dXwzBBQxwBdgmv4iTMjYydeFHe8jGTjqNZcKCPvj`](https://explorer.solana.com/address/3147dXwzBBQxwBdgmv4iTMjYydeFHe8jGTjqNZcKCPvj?cluster=devnet) |
+| The twin, plain custody, a budget of 200,000 USDC refilled over an hour | [`FyrWuY5CgnmVf3Z1kWL4ZRhFfz9Qkk3aFXGnVPhgbiDw`](https://explorer.solana.com/address/FyrWuY5CgnmVf3Z1kWL4ZRhFfz9Qkk3aFXGnVPhgbiDw?cluster=devnet) |
+| The test USDC both hold | [`B4ZfWV8rPxq9UfLyyGkkxCedjMxxfhmyXACzoS6UUJhM`](https://explorer.solana.com/address/B4ZfWV8rPxq9UfLyyGkkxCedjMxxfhmyXACzoS6UUJhM?cluster=devnet) |
+
+Each venue has a house pool of 10,000,000 test USDC and two markets: 0, a SOL/USD perpetual at up to 20x, and 1, a yes/no market. The Vault's limits on the first are the defaults, 2% an hour and 5% a day, capped at 200,000 and 500,000 USDC; four guardians, quorum two.
+
+- **The seal.** The protocol was registered on 2 Dec 2026 and its seal becomes executable on 5 Dec 2026 at 20:08:30 UTC. Until it executes the Vault refuses every release from this venue (`NotSealed`, 8016): deposits land, nothing leaves. The plain twin has no such wait.
+- **The program changed during the review.** The id was created on 2 Dec holding Harbor's binary so that the 72 hours could start, and Quay replaced it on 3 Dec ([`4shsZdnB…`](https://explorer.solana.com/tx/4shsZdnBqfRSbrcKDKRorR3oGsnhyMNws4TorRq9G7iXVEm3YMzdkZabwyQ7NMqSmMScgtEjiJCNVnmRZYDCUfsz?cluster=devnet)). Someone reviewing a real venue's seal should treat that as a reason to veto: the review is of the program that will be paid through. Here the upgrade key is the team's and can change the program again at any time; a venue that means it gives that key to Floor (`06`).
+- **The binary is not the canonical build yet.** It was built on macOS (sha256 `699772f01736fd2a0689de0a70dd6b499178ddad4987371da70ccc8ca71cb518`, 72,648 bytes) for the devnet Vault's id. `quay.mjs check` compares the program's code with a file byte for byte; the Linux build CI makes from this source will replace it, and this section will then give that hash.
+
+`quay.mjs` reads the market and does one step at a time: `plan` (sends nothing), `upgrade`, `init`, `markets`, `twin`, `configs`, `check`. It refuses a binary that is not sBPF v3, is not Quay, was built for another Vault or is larger than the programdata; it refuses the upgrade once the seal is executable unless told `--after-seal`; and it refuses a mainnet RPC. `check` reads both venues' books against what custody holds and simulates eleven forbidden actions, each of which must fail with its own error. `scripts/quay-dryrun.sh` rehearses all of it on a local validator from the state devnet was in, every step twice, with a deposit and a refused withdrawal before the seal; `E2E=1 scripts/check-programs.sh` runs it.
+
+## 13. Not built
 
 - Funding, fees, an order book, more than one collateral mint, more than four positions.
 - Transferable positions (`07 §7`, backing transfer).
 - A Pyth price inside Quay itself: its prices are its oracle key's. The guardian's watch compares them with Pyth from outside (§6).
-- A devnet deployment.
