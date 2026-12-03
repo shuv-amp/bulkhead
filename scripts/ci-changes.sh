@@ -34,7 +34,7 @@ while IFS= read -r f; do
     # checks tools/testdata.
     crates/*|programs/*|cloud/*|reference/*|tools/*|Cargo.toml|Cargo.lock|\
     scripts/build-programs.sh|scripts/build-harbor.sh|scripts/build-quay.sh|scripts/check-programs.sh|\
-    scripts/deploy-dryrun.sh|scripts/verify-deployed.sh|scripts/deploy.sh|\
+    scripts/deploy-dryrun.sh|scripts/quay-dryrun.sh|scripts/verify-deployed.sh|scripts/deploy.sh|\
     scripts/floor-devnet.sh|scripts/floor-demo.sh)
       programs=true ;;
   esac
