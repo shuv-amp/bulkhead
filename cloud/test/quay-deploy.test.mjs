@@ -16,7 +16,7 @@ import { checkConfig } from "../guardian/policy.mjs";
 import { loadConfig } from "../demo/server.mjs";
 import {
   binaryProblems, elfHeader, sealGate, shownUrl, poolSeedProblem, twinBudget, decodeBacking, decodeProgramdata, codeIs, planSteps, buildConfigs, guardianConfig,
-  publicKeyOf, clusterName, MARKETS, U64_MAX, USDC, PUBLIC_DEVNET_RPC, DEMO_KEYS,
+  publicKeyOf, clusterName, deployerOf, MARKETS, U64_MAX, USDC, PUBLIC_DEVNET_RPC, DEMO_KEYS,
 } from "../deploy/quay.mjs";
 
 const k = (n) => b58encode(new Uint8Array(32).fill(n));
@@ -113,6 +113,31 @@ test("the read-only commands read a key file's public key, never its secret", ()
   assert.equal(clusterName(GENESIS.devnet), "devnet");
   assert.equal(clusterName(GENESIS["mainnet-beta"]), "mainnet-beta");
   assert.equal(clusterName("8e82fvcYb6FAgqKXWWAkd6kPzZbHqPB9wqxHHHSPNQ4p"), "localnet");
+  rmSync(dir, { recursive: true });
+});
+
+test("plan, configs and check take the deployer's address and never load its secret; the commands that sign refuse an address", () => {
+  const dir = mkdtempSync(join(tmpdir(), "quay-deploy-"));
+  const kp = Keypair.generate();
+  const file = join(dir, "deployer.json");
+  kp.save(file);
+  const loaded = [];
+  const load = (p) => {
+    loaded.push(p);
+    return Keypair.load(p);
+  };
+  for (const cmd of ["plan", "configs", "check"]) {
+    assert.deepEqual(deployerOf(cmd, kp.address, { load }), { address: kp.address }, `${cmd} with the address`);
+    assert.deepEqual(deployerOf(cmd, file, { load }), { address: kp.address }, `${cmd} with the file: its public key`);
+  }
+  assert.deepEqual(loaded, [], "no read-only command loaded the secret key");
+  // A host with no deployer key: configs never touches a file.
+  assert.deepEqual(deployerOf("configs", kp.address, { exists: () => false, load: () => assert.fail("loaded"), publicKey: () => assert.fail("read a file") }), { address: kp.address });
+  for (const cmd of ["upgrade", "init", "markets", "twin", "rehearse-preseal"]) {
+    assert.throws(() => deployerOf(cmd, kp.address, { load }), new RegExp(`^Error: ${cmd} signs: give the deployer's keypair file, not its address$`));
+    assert.equal(deployerOf(cmd, file, { load }).address, kp.address, `${cmd} loads the keypair`);
+  }
+  assert.equal(loaded.length, 5, "each command that signs loaded the file once");
   rmSync(dir, { recursive: true });
 });
 

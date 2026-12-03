@@ -7,6 +7,9 @@
 //
 //   node cloud/deploy/quay.mjs <command> <rpc> <market-dir> <deployer.json> <quay.so> [--after-seal]
 //
+// plan, configs and check send nothing and take the deployer's address in
+// place of its keypair file.
+//
 //   plan       reads everything and says what each step below would do; sends nothing
 //   upgrade    checks the Quay binary (sBPF v3, built for this market's Vault,
 //              Quay's own, within the allocated programdata) and the seal's
@@ -394,6 +397,28 @@ export function planSteps(s, { afterSeal = false } = {}) {
   return out;
 }
 
+// --- the deployer ------------------------------------------------------------------------
+
+/** The commands that send nothing: plan, configs (it reads the chain and writes two files) and check. */
+export const READ_ONLY = new Set(["plan", "configs", "check"]);
+
+/**
+ * The deployer as `cmd` needs it, from its argument: a command that sends
+ * nothing takes the deployer's address, or reads the public key from its
+ * keypair file, and never loads the secret key (so `configs` runs on a host
+ * that has no deployer key); every other command signs and loads the file.
+ * An address given to a command that signs is refused. `exists`, `load` and
+ * `publicKey` are the file checks (injected in the tests).
+ */
+export function deployerOf(cmd, arg, { exists = existsSync, load = (p) => Keypair.load(p), publicKey = publicKeyOf } = {}) {
+  const isAddress = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(arg) && !exists(arg);
+  if (!READ_ONLY.has(cmd)) {
+    if (isAddress) throw new Error(`${cmd} signs: give the deployer's keypair file, not its address`);
+    return load(arg);
+  }
+  return { address: isAddress ? arg : publicKey(arg) };
+}
+
 // --- sending -----------------------------------------------------------------------------
 
 function progressOf(dir) {
@@ -450,12 +475,9 @@ async function main() {
     return 2;
   }
   const rpc = new Rpc(url);
-  // `plan` and `check` send nothing: they take the deployer's address (or read
-  // it from its file) and never load a secret key.
-  const readOnly = cmd === "plan" || cmd === "check";
-  const isAddress = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(deployerPath) && !existsSync(deployerPath);
-  if (isAddress && !readOnly) throw new Error(`${cmd} signs: give the deployer's keypair file, not its address`);
-  const deployer = readOnly ? { address: isAddress ? deployerPath : publicKeyOf(deployerPath) } : Keypair.load(deployerPath);
+  // `plan`, `configs` and `check` send nothing: they take the deployer's
+  // address (or read it from its file) and never load a secret key.
+  const deployer = deployerOf(cmd, deployerPath);
   const s = await survey(rpc, dir, deployer.address, so);
   if (s.cluster === "mainnet-beta") throw new Error("refusing: this RPC serves mainnet-beta; Quay's demo venues are for devnet and local validators");
   const steps = planSteps(s, { afterSeal });

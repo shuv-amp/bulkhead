@@ -588,7 +588,7 @@ export function createApp({ cfg, world, state, faucet, desk, history, forwardRpc
               res.end();
             }
           });
-          req.on("close", close);
+          res.on("close", close);
           break;
         }
         default:

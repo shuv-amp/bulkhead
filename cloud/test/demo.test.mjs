@@ -251,7 +251,7 @@ async function serve(t, parts = {}) {
     server.close(r);
   });
   t.after(close);
-  return { base, server, gate, calls, forwarded, lines, history, close: async () => {} };
+  return { base, server, gate, calls, forwarded, lines, history, desk, close: async () => {} };
 }
 
 async function readStream(res) {
@@ -301,6 +301,29 @@ test("POST /api/rob streams theft, the playbook's steps, done with its totals, t
   assert.deepEqual(h.thefts[0].janitor, ["sig3"]);
   assert.equal(h.thefts[0].totals.paid, "5");
   await s.close();
+});
+
+test("POST /api/rob: a watcher who leaves mid-theft is dropped from it; one who stays still gets end", async (t) => {
+  const s = await serve(t);
+  t.after(() => s.gate.resolve());
+  const post = (body, signal) => fetch(`${s.base}/api/rob`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal });
+  const leaving = new AbortController();
+  const r1 = await post({ venue: "bulkhead", key: "oracle" }, leaving.signal);
+  const reader = r1.body.getReader();
+  const { value } = await reader.read();
+  assert.match(new TextDecoder().decode(value), /^event: theft\n/, "the leaver read the first event");
+  const second = readStream(await post({ venue: "bulkhead", key: "oracle" }));
+  await sleep(20);
+  const theft = s.desk.running.get("bulkhead");
+  assert.equal(theft.listeners.size, 2, "both watchers listen");
+  leaving.abort();
+  await reader.read().catch(() => {});
+  for (let i = 0; i < 50 && theft.listeners.size > 1; i++) await sleep(10);
+  assert.equal(theft.listeners.size, 1, "the leaver's listener is gone while the theft still runs");
+  s.gate.resolve();
+  const b = await second;
+  assert.deepEqual(b.map((e) => e.event), ["theft", "step", "step", "done", "janitor", "end"]);
+  await theft.finished;
 });
 
 test("POST /api/rob refuses what is not a venue, a key or an oracle variant", async (t) => {
