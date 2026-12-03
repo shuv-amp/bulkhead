@@ -324,6 +324,19 @@ export function burstCapacity(vault, balance, nowS) {
   return paramsFromConfig(vault.limits, base).short.capacity;
 }
 
+/**
+ * What a stolen key can take of what isn't its own, as shares of the vault: at
+ * once (the burst), within an hour and within a day if no guardian stops it.
+ * G1 (docs/03 §2.4): each bucket's burst plus its refill over the time,
+ * min(C_s·(W_s+T)/W_s, C_l·(W_l+T)/W_l), for limits as the vault stores them.
+ */
+export function limitShares(L) {
+  const s = Number(L.shortBps), l = Number(L.longBps), ws = Number(L.shortWindowS), wl = Number(L.longWindowS);
+  const bps = (t) => Math.min((s * (ws + t)) / ws, (l * (wl + t)) / wl);
+  const pct = (b) => `${Number((b / 100).toFixed(2))}%`;
+  return { now: pct(bps(0)), hour: pct(bps(3600)), day: pct(bps(86_400)) };
+}
+
 /** The plain ship's note: its balance, and what a key can take. */
 export const plainNote = (custody) => `${whole(custody)} USDC · a key can take all of it`;
 

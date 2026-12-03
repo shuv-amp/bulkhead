@@ -30,7 +30,7 @@ const h = (tag, attrs = {}, ...kids) => {
 
 const RESTING = {
   plain: { head: "One account.", body: () => "It has a withdrawal limit, and its admin key can lift it." },
-  bulkhead: { head: "Fifty compartments.", body: (r) => `At most ${r.short} of what isn't yours leaves in an hour, ${r.long} a day if no guardian acts, whatever key asks. Your own deposit is never held.` },
+  bulkhead: { head: "Fifty compartments.", body: (r) => `A key can take ${r.short} of what isn't yours at once; the limits refill at ${r.short} an hour and ${r.long} a day, whatever key asks. Your own deposit is never held.` },
 };
 
 export function instrument() {

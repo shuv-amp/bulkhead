@@ -294,7 +294,7 @@ async function lanes(t, m) {
     const o = sim.outcome;
     box.replaceChildren(
       lane("yours", "you", "Yours", "Leaves at once, frozen or not", o.backed),
-      lane("rest", "+", "Profit", o.queued > 0n ? `${whole(o.instant)} now; ${whole(o.queued)} would wait in the public queue` : "Within 2% of the vault an hour", o.instant + o.queued),
+      lane("rest", "+", "Profit", o.queued > 0n ? `${whole(o.instant)} now; ${whole(o.queued)} would wait in the public queue` : "Within the vault's limit", o.instant + o.queued),
       ...(held > 0n ? [lane("rest", "·", "Held as margin", "Free again when you close", held)] : []),
     );
   } catch {

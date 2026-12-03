@@ -4,7 +4,7 @@
 // replay's own output), and the three numbers (read from the vault).
 
 import { live, rpc } from "./live.mjs";
-import { whole, dots } from "./story.mjs";
+import { whole, dots, limitShares } from "./story.mjs";
 import { venueClient, tokenAccountOf, readBook, randomNonce, simulate } from "./chain.mjs";
 import { loadThrowaway } from "./keys.mjs";
 import { traderMargin, openMarketIds } from "../lib/quay.mjs";
@@ -37,7 +37,7 @@ function queuedWords(frozen, frozenUntil, etaS) {
   // during a freeze an unbacked request queues until at least 6 h on and past
   // the freeze's end; anyone can settle it once due; a guardian can cancel it
   if (etaS) return `Waits in the public queue until ${utc(etaS, { seconds: false })}; a guardian can cancel it`;
-  return frozen ? `Waits in the public queue at least 6 hours and past the freeze${frozenUntil ? ` (${utc(frozenUntil, { seconds: false })})` : ""}; a guardian can cancel it` : "Paid now, within 2% an hour";
+  return frozen ? `Waits in the public queue at least 6 hours and past the freeze${frozenUntil ? ` (${utc(frozenUntil, { seconds: false })})` : ""}; a guardian can cancel it` : "Paid now, within the vault's limit";
 }
 
 async function slip() {
@@ -65,7 +65,7 @@ async function slip() {
             $("slip-ask").title = `${free} base units`;
             $("slip-lanes").replaceChildren(
               lane("yours", "you", "Your deposit", "Paid now, in this transaction", whole(o.backed), `${o.backed}`),
-              ...(o.instant > 0n ? [lane("rest", "2%", "Your profit", "Paid now, within 2% an hour", whole(o.instant), `${o.instant}`)] : []),
+              ...(o.instant > 0n ? [lane("rest", "2%", "Your profit", "Paid now, within the vault's limit", whole(o.instant), `${o.instant}`)] : []),
               ...(o.queued > 0n ? [lane("wait", "6h", "Your profit", queuedWords(frozen, b?.frozenUntil, o.etaS), whole(o.queued), `${o.queued}`)] : []),
             );
             $("slip-note").textContent = "Your own account, asked of the program just now: nothing has been sent.";
@@ -156,6 +156,12 @@ function sayRules(L, loosenS) {
   // each phrase kept whole: no break inside "Seventy-two" or between a number and its unit
   const nb = (t) => t.replace(/ /g, "\u00a0").replace(/-/g, "\u2011");
   $("statement").textContent = [`${L.shortBps / 100}% ${per(L.shortWindowS)}.`, `${L.longBps / 100}% ${per(L.longWindowS)}.`, `${word(q)} hours in public.`, `${word(lo)} to change any of it.`].map((p, i) => (i < 3 ? nb(p) : p.replace(word(lo), nb(word(lo))))).join(" ");
+  // what those limits let a stolen key take, in the first screen's sentence and the limit's note
+  const s = limitShares(L);
+  for (const [id, v] of [["share-now", s.now], ["share-hour", s.hour], ["share-day", s.day], ["rule-hour", s.hour], ["rule-day", s.day]]) {
+    const e = document.getElementById(id);
+    if (e) e.textContent = v;
+  }
 }
 
 async function rules() {

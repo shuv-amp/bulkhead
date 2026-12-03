@@ -4,7 +4,7 @@ Quay (`programs/quay`) is a small margin venue whose custody is a Bulkhead Vault
 
 Harbor (`07 §5`) is the worst case: a protocol that pays anyone anything. Quay is a protocol with its own risk rules (margin, free collateral, a withdrawal budget) and the three keys that are stolen from venues like it: the admin key, the oracle key and the resolver key. Quay decides who is owed what. In Bulkhead custody the Vault decides how fast it leaves.
 
-The tests are in `programs/tests/tests/quay.rs` (26 Quay tests, LiteSVM: the real runtime, the mainnet feature set, the mainnet token program, the real Vault), last run 3 Dec 2026. The same keys also run end to end on `solana-test-validator`, both custody modes beside the real Vault, with the Cloud guardian (`cloud/e2e/quay.sh`, 127 checks; §6, §7). Each number below names its test, run or file. Not on devnet. Not audited.
+The tests are in `programs/tests/tests/quay.rs` (26 Quay tests, LiteSVM: the real runtime, the mainnet feature set, the mainnet token program, the real Vault), last run 3 Dec 2026. The same keys also run end to end on `solana-test-validator`, both custody modes beside the real Vault, with the Cloud guardian (`cloud/e2e/quay.sh`, 148 checks; §6, §7). Each number below names its test, run or file. On devnet since 3 Dec 2026 (§12). Not audited.
 
 ## 1. Limits
 

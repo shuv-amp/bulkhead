@@ -10,7 +10,7 @@
 <title>Quay · Bulkhead</title>
 <meta property="og:type" content="website">
 <meta property="og:title" content="Steal the keys. You get 2%.">
-<meta property="og:description" content="Hold a stolen key over two exchanges, one of them on Bulkhead, and watch both with test money. The ordinary one can lose all of it; the one on Bulkhead at most 2% of it an hour.">
+<meta property="og:description" content="Hold a stolen key over two exchanges, one of them on Bulkhead, and watch both with test money. The ordinary one can lose all of it; the one on Bulkhead 2% at once, and at most 10% in a day if nobody stops it.">
 <meta property="og:image" content="og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -39,7 +39,7 @@
 <main>
 <section class="hero" id="instrument" aria-labelledby="h1">
   <h1 id="h1"><span class="part">Steal the keys.</span> <em class="part">You get&nbsp;2%.</em></h1>
-  <p class="sub"><span class="sub__first">Quay is an exchange for perps and yes/no markets. </span>Its money sits behind Bulkhead, so a stolen key gets at most 2% of it an hour and the rest stays dry.</p>
+  <p class="sub"><span class="sub__first">Quay is an exchange for perps and yes/no markets. </span>Its money sits behind Bulkhead: a stolen key takes <span id="share-now">2%</span> at once, and at most <span id="share-hour">4%</span> in an hour or <span id="share-day">10%</span> in a day if no guardian stops&nbsp;it.</p>
 
   <div class="stage">
     <div class="keys" id="keys" role="group" aria-label="Three stolen keys"></div>
@@ -96,7 +96,7 @@
     <h2 id="rules-h">Four numbers hold&nbsp;it. <em>No&nbsp;key moves them&nbsp;quickly.</em></h2>
     <p class="statement" id="statement">2%&nbsp;an&nbsp;hour. 5%&nbsp;a&nbsp;day. Six&nbsp;hours&nbsp;in&nbsp;public. Seventy&#8209;two to change any of it.</p>
     <div class="rule-notes">
-      <p><b>The limit.</b> The most that can leave of money that isn't the asker's own, whatever key asks.</p>
+      <p><b>The limit.</b> The most that can leave of money that isn't the asker's own, whatever key asks. Each rate refills a bucket of its own size, so at most <span id="rule-hour">4%</span> leaves within an hour and <span id="rule-day">10%</span> within a day.</p>
       <p><b>The queue.</b> Anything above it waits where anyone can read it, and the guardians can cancel it.</p>
       <p><b>The delay.</b> Raising any limit is announced and waits in the open. The program refuses a shorter wait.</p>
     </div>

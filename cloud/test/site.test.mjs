@@ -21,7 +21,7 @@ import { errorName } from "../deploy/errors.mjs";
 import { sseFrame } from "../demo/server.mjs";
 import { compileMessage, b58encode, key } from "../lib/solana.mjs";
 import { KIND, ONE, freeCollateral, initialMargin, traderMargin, openMarketIds } from "../lib/quay.mjs";
-import { cells, dryCount, floodOrder, doorCells, drawnLevel, pct1, whole, shareWords, secs, verdict as sayVerdict, doorWords, caption, waterline, lostOf, stillOwed, burstCapacity, allowanceState, allowanceReason, allowanceShort, plainNote, bulkheadNote, dots, COMPARTMENTS, COLS, DECKS, BREACH, SINK, shareOf } from "../site/story.mjs";
+import { cells, dryCount, floodOrder, doorCells, drawnLevel, pct1, whole, shareWords, secs, verdict as sayVerdict, doorWords, caption, waterline, lostOf, stillOwed, burstCapacity, allowanceState, allowanceReason, allowanceShort, limitShares, plainNote, bulkheadNote, dots, COMPARTMENTS, COLS, DECKS, BREACH, SINK, shareOf } from "../site/story.mjs";
 
 const TRACE = JSON.parse(readFileSync(new URL("../site/trace.json", import.meta.url), "utf8"));
 const U64_MAX = (1n << 64n) - 1n;
@@ -454,6 +454,16 @@ test("the ships' notes say the balance first and what a key can take; the allowa
   assert.equal(a.binding, "day");
   assert.equal(allowanceReason(a, 300), "Earlier requests today, queued ones included, used the vault's 5% for the day; it refills at 5% a day.");
   assert.equal(allowanceReason(null, 3), null);
+});
+
+test("what a stolen key can take at once, in an hour and in a day is G1 at the vault's limits (docs/03 §2.4)", () => {
+  const L = { shortBps: 200, shortWindowS: 3600n, longBps: 500, longWindowS: 86_400n };
+  // the defaults: the burst, then 4% and 10% (400,000 and 1,000,000 of a 10M vault in 03 §2.4)
+  assert.deepEqual(limitShares(L), { now: "2%", hour: "4%", day: "10%" });
+  // the daily bucket binds within the hour once it is the tighter one
+  assert.deepEqual(limitShares({ ...L, longBps: 300 }), { now: "2%", hour: "3.13%", day: "6%" });
+  // a tighter hourly rate is said as it is, with no rounding up
+  assert.deepEqual(limitShares({ ...L, shortBps: 150 }), { now: "1.5%", hour: "3%", day: "10%" });
 });
 
 test("the 380 dots are flows.json's days, the waited ones its queued payouts, and the totals match the evidence", () => {
