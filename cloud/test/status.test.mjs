@@ -84,7 +84,10 @@ function node({ genesis = GENESIS.devnet, protocol = protocolBytes(), slot = 5_0
 async function openPage(search, hosts) {
   const fetched = [];
   const values = Object.create(null);
-  const elements = Object.create(null);
+  // As in a browser, where form.elements is an HTMLFormControlsCollection:
+  // `length`, `item` and `namedItem` are inherited, not fields.
+  const inherited = { length: 6, item() { return null; }, namedItem() { return null; } };
+  const elements = Object.create(inherited);
   for (const k of ["rpc", "vault", "protocol", "mints", "floor", "protected"]) {
     elements[k] = { get value() { return values[k] ?? ""; }, set value(v) { values[k] = v; } };
   }
@@ -117,7 +120,7 @@ async function openPage(search, hosts) {
     globalThis.setInterval = saved.setInterval;
   }
   return {
-    out, src, fetched,
+    out, src, fetched, inherited,
     async confirm() {
       const before = out.innerHTML;
       out.listeners.click({ target: { closest: (sel) => (sel === "button[data-confirm]" ? {} : null) } });
@@ -128,6 +131,17 @@ async function openPage(search, hosts) {
 }
 
 const link = (rpc, extra = "") => `?rpc=${encodeURIComponent(rpc)}&vault=${VAULT}&protocol=${PROTOCOL}&mints=${MINT}${extra}`;
+
+test("status page: a link's parameter names reach the form's own fields only, never what the collection inherits (finding 162)", async () => {
+  const page = await openPage(link("https://api.devnet.solana.com", "&length=1&item=x&__proto__=y"), { "api.devnet.solana.com": node() });
+  try {
+    assert.match(page.src.textContent, /^Data from api\.devnet\.solana\.com/, "the page loaded: `?length=1` no longer throws");
+    assert.equal(Object.hasOwn(page.inherited, "value"), false, "`?__proto__=` wrote nothing on the collection's prototype");
+    assert.equal(page.inherited.item.value, undefined, "`?item=` wrote nothing on an inherited method");
+  } finally {
+    page.done();
+  }
+});
 
 test("status page: the cluster's public RPC, honest, is shown live with exact u64 amounts (F-07, F-11)", async () => {
   const page = await openPage(link("https://api.devnet.solana.com"), { "api.devnet.solana.com": node() });

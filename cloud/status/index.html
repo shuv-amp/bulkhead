@@ -85,7 +85,11 @@ const form = document.getElementById("f");
 const out = document.getElementById("out");
 const src = document.getElementById("src");
 const params = new URLSearchParams(location.search);
-for (const [k, v] of params) if (form.elements[k]) form.elements[k].value = v;
+// Only the form's own fields, by a fixed name: a name taken from the link
+// would also reach what the collection inherits (`?length=1` throws in this
+// strict module and the page never loads; `?__proto__=` writes the prototype).
+const FIELDS = ["rpc", "vault", "protocol", "mints", "floor", "protected"];
+for (const k of FIELDS) if (params.has(k)) form.elements[k].value = params.get(k);
 // Inputs from a link, not typed here: a link's RPC on the reader's own
 // machine or network is queried only once the reader confirms (F-03).
 let fromLink = params.has("rpc");
