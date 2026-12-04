@@ -429,12 +429,16 @@ function badAnswer(method, why) {
  * program excluded from its secondary indexes) and -32601 (method not
  * found). Those used to come back as final answers, so a primary that
  * refused the ticket or change scan kept the guardian from them while a
- * backup would have answered (docs/09, finding 76).
+ * backup would have answered (docs/09, finding 76). And -32011, a node
+ * started without transaction history: it answers account reads and takes
+ * transactions, and says "Transaction history is not available from this
+ * node" to getSignaturesForAddress and getTransaction, which is how the
+ * guardian follows a protocol (finding 164).
  */
 export function endpointTrouble(e) {
   const code = e?.rpcError?.code;
   if (code === undefined) return true; // no answer: refused, dropped, timed out
-  return code === -32005 || code === -32016 || code === -32019 || code === -32010 || code === -32601 || code === 429 || (code >= 500 && code < 600);
+  return code === -32005 || code === -32016 || code === -32019 || code === -32010 || code === -32011 || code === -32601 || code === 429 || (code >= 500 && code < 600);
 }
 
 /**

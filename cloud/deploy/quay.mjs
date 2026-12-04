@@ -25,7 +25,9 @@
 //              budget of 2% of the pool refilled over an hour, its pool minted
 //              to the house and deposited
 //   configs    the demo service's and the guardian's configs (private: they
-//              hold the RPC endpoint)
+//              hold the RPC endpoint). QUAY_PRIMARY_RPC is the endpoint both
+//              use; QUAY_BACKUP_RPCS adds backups for the guardian after the
+//              cluster's public RPC; QUAY_SITE_ORIGIN is the site's address
 //   check      read-only: everything as set up, and each forbidden action
 //              simulated and refused with its exact error
 //
@@ -227,7 +229,7 @@ const sol = (lamports) => `${(Number(lamports) / 1e9).toFixed(3)} SOL`;
  * absolute (`dir` is made absolute first). `rpc` is the primary endpoint,
  * `backup` the public one (null: none).
  */
-export function buildConfigs({ dir, cluster, rpc, backup = null, world, quay, twin, pool, siteOrigin = null }) {
+export function buildConfigs({ dir, cluster, rpc, backup = null, moreBackups = [], world, quay, twin, pool, siteOrigin = null }) {
   const abs = resolve(dir);
   const k = (name) => `${abs}/keys/${name}.json`;
   const budget = twinBudget(pool);
@@ -257,7 +259,11 @@ export function buildConfigs({ dir, cluster, rpc, backup = null, world, quay, tw
     guardianLog: `${abs}/guardian.log`,
     historyFile: `${abs}/history.json`,
   };
-  return { demo, guardianBase: { cluster, rpc, ...(backup && backup !== rpc ? { rpcs: [backup] } : {}), vaultProgram: world.vaultProgram, protocolProgram: quay, mints: [world.mint], guardianKey: k("guardian0"), pollMs: 400, stateFile: `${abs}/guardian.state.json`, policy: {}, priceWatchEveryS: 2 } };
+  // The guardian's backups, in order: the cluster's public RPC (it has the
+  // protocol's transaction history), then any further endpoint. One listed
+  // twice, or the primary again, is listed once.
+  const rpcs = [...new Set([backup, ...moreBackups].filter((u) => u && u !== rpc))];
+  return { demo, guardianBase: { cluster, rpc, ...(rpcs.length ? { rpcs } : {}), vaultProgram: world.vaultProgram, protocolProgram: quay, mints: [world.mint], guardianKey: k("guardian0"), pollMs: 400, stateFile: `${abs}/guardian.state.json`, policy: {}, priceWatchEveryS: 2 } };
 }
 
 /** The guardian config with its price watch (priceWatchEntry derives the market's address). */
@@ -599,7 +605,10 @@ async function main() {
     // guardian's backup.
     const primary = process.env.QUAY_PRIMARY_RPC || url;
     const backup = s.cluster === "devnet" ? PUBLIC_DEVNET_RPC : null;
-    const { demo, guardianBase } = buildConfigs({ dir, cluster: s.cluster === "devnet" ? "devnet" : "localnet", rpc: primary, backup, world: s.world, quay: s.quayId, twin: s.twin.id, pool: s.bulkhead.venue.pool, siteOrigin: process.env.QUAY_SITE_ORIGIN || null });
+    // Further backups for the guardian, comma-separated (a second provider's
+    // URL, with its key): a freeze is sent to every endpoint it has.
+    const moreBackups = (process.env.QUAY_BACKUP_RPCS ?? "").split(",").map((u) => u.trim()).filter(Boolean);
+    const { demo, guardianBase } = buildConfigs({ dir, cluster: s.cluster === "devnet" ? "devnet" : "localnet", rpc: primary, backup, moreBackups, world: s.world, quay: s.quayId, twin: s.twin.id, pool: s.bulkhead.venue.pool, siteOrigin: process.env.QUAY_SITE_ORIGIN || null });
     const guardian = await guardianConfig(guardianBase);
     for (const [name, body] of [["demo.private.json", demo], ["guardian.private.json", guardian]]) {
       const path = `${dir}/${name}`;
@@ -609,6 +618,7 @@ async function main() {
     }
     console.log("   Both hold the RPC endpoint (a provider's URL carries its API key): keep them private, never in the repository or a published directory. JSON has no comments and both programs refuse unknown settings, so the warning is the files' names and modes. Every path in them is absolute: the service and the guardian read key files relative to where they are started.");
     if (!process.env.QUAY_PRIMARY_RPC) console.log(`   (QUAY_PRIMARY_RPC was not set: the primary is ${shownUrl(url)})`);
+    console.log(`   the guardian's endpoints: the primary and ${(guardian.rpcs ?? []).length} backup(s)${moreBackups.length ? "" : " (QUAY_BACKUP_RPCS adds more, comma-separated)"}`);
     return 0;
   }
 

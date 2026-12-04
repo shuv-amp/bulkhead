@@ -183,7 +183,7 @@ These scripts install nothing. The core has zero dependencies, and Cloud and the
 | Golden vectors | 119/119 identical, Rust and Python |
 | End to end | S1 on a local validator ([above](#one-key-against-a-vault-measured)); Quay's keys on validators, 148 checks |
 | On devnet | Floor, Vault and Harbor match `main`'s build byte for byte (CI, 30 Nov); S1 and Floor S10 ran there ([below](#live-on-devnet)) |
-| Findings | 163 findings in our own code and docs, each fixed or stated ([09 §4](docs/09-VERIFICATION.md#4-what-this-process-found-every-item-fixed-or-stated)); 96–163 recorded since 13 Oct |
+| Findings | 164 findings in our own code and docs, each fixed or stated ([09 §4](docs/09-VERIFICATION.md#4-what-this-process-found-every-item-fixed-or-stated)); 96–164 recorded since 13 Oct |
 
 ## Live on devnet
 

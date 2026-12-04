@@ -248,6 +248,10 @@ test("the configs: the service's and the guardian's, accepted by their own check
   // Without a backup, or when the backup is the primary itself: no rpcs.
   assert.equal(buildConfigs({ dir, cluster: "localnet", rpc: "http://127.0.0.1:8899", world: WORLD, quay: k(11), twin: k(12), pool: POOL }).guardianBase.rpcs, undefined);
   assert.equal(buildConfigs({ dir, cluster: "devnet", rpc: PUBLIC_DEVNET_RPC, backup: PUBLIC_DEVNET_RPC, world: WORLD, quay: k(11), twin: k(12), pool: POOL }).guardianBase.rpcs, undefined);
+  // Further backups follow the public RPC, which has the protocol's history; the primary and a repeat are listed once.
+  const more = buildConfigs({ dir, cluster: "devnet", rpc: "https://private.example/key", backup: PUBLIC_DEVNET_RPC, moreBackups: ["https://second.example/?api_key=K", PUBLIC_DEVNET_RPC, "https://private.example/key", "https://second.example/?api_key=K"], world: WORLD, quay: k(11), twin: k(12), pool: POOL }).guardianBase;
+  assert.deepEqual(more.rpcs, [PUBLIC_DEVNET_RPC, "https://second.example/?api_key=K"]);
+  assert.deepEqual(checkConfig(await guardianConfig(more)), ["no config.alert: actions, errors and urgent warnings go to this log only, and page nobody"], "and the guardian's own check takes them");
   const local = buildConfigs({ dir, cluster: "localnet", rpc: "http://127.0.0.1:8899", world: WORLD, quay: k(11), twin: k(12), pool: POOL }).demo;
   assert.equal(local.trustProxy, false, "no site origin: no proxy");
   rmSync(dir, { recursive: true });
