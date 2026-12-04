@@ -13,13 +13,13 @@ Bulkhead was submitted to the Colosseum Crypto World's Fair (Solana track) on 12
 | Claim | Check |
 |---|---|
 | The live devnet market: sealed, guardians live, 9,900,000 USDC left after S1, nothing pending | `node cloud/status/snapshot.mjs …` (README, "Verify it yourself"), about 2 s, nothing to build |
-| The three devnet programs run the code of PR #85 (this tree's Floor and Vault add finding 107, and Floor findings 115 and 116, not deployed yet) | `scripts/verify-devnet.sh` at PR #85's commit (`3eec968`); hashes and the upgrade authority in `SECURITY.md`; repeated weekly in CI on `main`'s build, which differs until 107, 115 and 116 are deployed |
+| The three devnet programs run this tree's code (Floor and Vault upgraded in place on 23 Nov, to `main` at PR #155; Harbor unchanged since 6 Oct) | `scripts/verify-devnet.sh`; hashes and the upgrade authority in `SECURITY.md`; repeated weekly in CI on `main`'s build, which passed on 30 Nov |
 | S1 on devnet: the admin key ordered 1.2M, 100,000 left, the guardian froze and cancelled the rest | Signatures in `08` ("Devnet signatures") |
 | Floor S10 on devnet: one guardian stops, two restore byte-identical | Signatures in `08`; `scripts/floor-devnet.sh` |
 | Floor on a real 1 MB mainnet program's bytes | `scripts/floor-demo.sh <program-id>` (`06 §7`) |
 | The attacker-vs-guardian run, end to end | `E2E=1 scripts/check-programs.sh` |
 | Every test, proof and differential result | `09`; `scripts/check.sh`, `scripts/check-programs.sh`, `scripts/prove.sh` |
-| Every bug the process found in our own code | `09 §4` (95 findings at submission; 96–162 recorded since, 96–131 on 13–19 Oct: 96–99, 101 and 103 fixed and on devnet since 15 Oct, 105 fixed (CI tooling), 106, 108, 112, 113 and 120 fixed (Vault tests), 107 fixed (AUD-2, the guardian margin; not yet on devnet), 109 fixed (fuzz targets), 110 and 111 fixed (Floor tests), 114 fixed (guardian startup checks; not yet on devnet), 115 and 116 fixed (Floor's snapshot length rule; not yet on devnet; 116's class below sBPF v3 stated), 117–119, 121–126 and 128–131 fixed (the guardian, its alerts and the emergency stop; not yet on devnet), 127 fixed (Floor and Vault tests), 100, 102 and 104 stated; 132–162 as `09 §4` records each); `16` |
+| Every bug the process found in our own code | `09 §4` (95 findings at submission; 96–163 recorded since, 96–131 on 13–19 Oct: 96–99, 101 and 103 fixed and on devnet since 15 Oct, 105 fixed (CI tooling), 106, 108, 112, 113 and 120 fixed (Vault tests), 107 fixed (AUD-2, the guardian margin; on devnet since 23 Nov), 109 fixed (fuzz targets), 110 and 111 fixed (Floor tests), 114 fixed (guardian startup checks; off-chain), 115 and 116 fixed (Floor's snapshot length rule; on devnet since 23 Nov; 116's class below sBPF v3 stated), 117–119, 121–126 and 128–131 fixed (the guardian, its alerts and the emergency stop; off-chain), 127 fixed (Floor and Vault tests), 100, 102 and 104 stated; 132–163 as `09 §4` records each); `16` |
 | Every number's source and label (measured, reported, model, assumption) | `01`, `13` |
 
 ## 3. Go-to-market
