@@ -157,7 +157,7 @@ scripts/floor-demo.sh <program-id>          # Floor on that program's real bytes
 scripts/deploy-dryrun.sh                    # the devnet deploy, rehearsed on a fresh local validator
 cloud/e2e/guardian-scenarios.sh             # the guardian: hold, restart, dead RPC, approvals, recovery key
 scripts/verify-deployed.sh <url> <id>=<name> # a deployed program runs exactly the code built from this checkout
-scripts/verify-devnet.sh                    # Floor, Vault and Harbor on devnet == this checkout's canonical build
+scripts/verify-devnet.sh                    # the five devnet programs == this checkout's canonical build
 scripts/build-programs-docker.sh            # that canonical (Linux x86_64) build on any machine with Docker
 scripts/floor-devnet.sh <url> <team.json> <dir>  # Floor's full lifecycle on a live cluster
 node cloud/deploy/vault-check.mjs <url> <market> # a live market checked without sending anything
@@ -182,7 +182,7 @@ These scripts install nothing. The core has zero dependencies, and Cloud and the
 | Property tests | 26/26, with coverage counters so a vacuous pass fails |
 | Golden vectors | 119/119 identical, Rust and Python |
 | End to end | S1 on a local validator ([above](#one-key-against-a-vault-measured)); Quay's keys on validators, 148 checks |
-| On devnet | Floor, Vault and Harbor match `main`'s build byte for byte (CI, 30 Nov); S1 and Floor S10 ran there ([below](#live-on-devnet)) |
+| On devnet | Floor, Vault, Harbor, Quay and its twin match `main`'s build byte for byte (4 Dec, CI's binaries); S1 and Floor S10 ran there ([below](#live-on-devnet)) |
 | Findings | 164 findings in our own code and docs, each fixed or stated ([09 §4](docs/09-VERIFICATION.md#4-what-this-process-found-every-item-fixed-or-stated)); 96–164 recorded since 13 Oct |
 
 ## Live on devnet
@@ -194,7 +194,7 @@ Floor, Vault and Harbor were deployed on 28 Sep 2026 and upgraded in place since
 | Floor | [`HARLZqMwqocBnbhbSTWkd5i8EHmjHXLHr1T9su3SR31E`](https://explorer.solana.com/address/HARLZqMwqocBnbhbSTWkd5i8EHmjHXLHr1T9su3SR31E?cluster=devnet) | `383ceac1…4d3b8517` |
 | Vault | [`HK5FbaLtvNSPHj9HYbuStfVxXktkoMejJ9GEjn8WCY1b`](https://explorer.solana.com/address/HK5FbaLtvNSPHj9HYbuStfVxXktkoMejJ9GEjn8WCY1b?cluster=devnet) | `ed66122d…f3cdc43f` |
 | Harbor, the demo protocol | [`6w9t76W2w8q38xTvUPuDDzSwrjTKbq4dM8nAckYXScYh`](https://explorer.solana.com/address/6w9t76W2w8q38xTvUPuDDzSwrjTKbq4dM8nAckYXScYh?cluster=devnet) | `543be60b…10adeb40` |
-| Quay, custody in the Vault | [`439Hg1MBsqiRWTcvbw4mHkxoFcJSfJzWyY6pweBDv3AW`](https://explorer.solana.com/address/439Hg1MBsqiRWTcvbw4mHkxoFcJSfJzWyY6pweBDv3AW?cluster=devnet) | A macOS build, `699772f0…a71cb518`, until the canonical one replaces it |
+| Quay, custody in the Vault | [`439Hg1MBsqiRWTcvbw4mHkxoFcJSfJzWyY6pweBDv3AW`](https://explorer.solana.com/address/439Hg1MBsqiRWTcvbw4mHkxoFcJSfJzWyY6pweBDv3AW?cluster=devnet) | `7d3f2376…00c31321`, CI's build, since 4 Dec |
 | Quay's twin, plain custody | [`FyrWuY5CgnmVf3Z1kWL4ZRhFfz9Qkk3aFXGnVPhgbiDw`](https://explorer.solana.com/address/FyrWuY5CgnmVf3Z1kWL4ZRhFfz9Qkk3aFXGnVPhgbiDw?cluster=devnet) | The same binary |
 
 ```bash
