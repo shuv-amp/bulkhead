@@ -116,4 +116,4 @@ Measured on the real runtime, through a protocol's CPI:
 Measured 8 Oct 2026 on a macOS build. See `05 §10` and `06 §7`.
 
 **Is it live?**
-On devnet, since 28 Sep 2026, with test tokens only (ids in the README). Devnet runs the build of PR #85 (15 Oct), checked byte for byte; this tree's Floor and Vault add finding 107, and Floor findings 115 and 116, not deployed yet. Not on mainnet. The programs also pass their tests on the real Solana runtime (LiteSVM) and in an end-to-end run on a local validator. Nothing is audited; don't use it with real funds.
+On devnet, since 28 Sep 2026, with test tokens only (ids in the README). Floor, Vault and Harbor there are this tree's canonical builds (Floor and Vault upgraded in place on 23 Nov, to `main` at PR #155), checked byte for byte. Not on mainnet. The programs also pass their tests on the real Solana runtime (LiteSVM) and in an end-to-end run on a local validator. Nothing is audited; don't use it with real funds.
