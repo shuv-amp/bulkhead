@@ -172,6 +172,28 @@ test("a node that does not serve a method hands the call to a backup (finding 76
   }
 });
 
+test("a node without transaction history hands the walk to the next endpoint, not an error to the guardian (finding 164)", async () => {
+  // What a node started without --enable-rpc-transaction-history answers (seen on a provider's devnet endpoint, 4 Dec 2026).
+  const noHistory = () => ({ error: { code: -32011, message: "Transaction history is not available from this node" } });
+  assert.equal(endpointTrouble(Object.assign(new Error("x"), { rpcError: { code: -32011 } })), true);
+  const asked = [];
+  const f = stubFetch({
+    "a.invalid": () => { throw new TypeError("fetch failed"); }, // the primary is down
+    "b.invalid": (m) => { asked.push(`b ${m}`); return m === "getSignaturesForAddress" || m === "getTransaction" ? noHistory() : { result: 7 }; },
+    "c.invalid": (m) => { asked.push(`c ${m}`); return { result: m === "getSignaturesForAddress" ? [{ signature: "s1", slot: 5 }] : 7 }; },
+  });
+  try {
+    const rpc = new FailoverRpc(["http://a.invalid", "http://b.invalid", "http://c.invalid"]);
+    assert.deepEqual(await rpc.call("getSignaturesForAddress", ["x", { limit: 5 }]), [{ signature: "s1", slot: 5 }], "the third endpoint's history");
+    assert.deepEqual(asked, ["b getSignaturesForAddress", "c getSignaturesForAddress"], "asked in order, the history-less one passed over");
+    // With no endpoint that has history, the error is still the node's own.
+    const only = new FailoverRpc(["http://b.invalid"]);
+    await assert.rejects(only.call("getTransaction", ["s1"]), /Transaction history is not available from this node/);
+  } finally {
+    f.restore();
+  }
+});
+
 test("the freshness cross-check leaves a primary that answers but is stale (finding 76, 3)", async () => {
   // Slots: the primary 400 behind.
   let f = stubFetch({

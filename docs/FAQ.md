@@ -40,7 +40,7 @@ Yes, if positions live in accounts, not in tokens. Quay, a small margin venue in
 - profit, winnings and payouts from the treasury are unbacked, so they go through the limiter;
 - a stolen oracle, admin or resolver key gets the burst, 20,000 of a 1,000,000 pool in the tests, and the rest waits in public for a guardian to cancel.
 
-The Vault's ledger is of deposits, not of the venue's books: the venue's own rules still decide who has won or lost, and a payout path that skips them can return a loser's deposit. Profit withdrawals share one unbacked budget, so wash-traded profit can delay honest ones, never anyone's own deposit. Quay has no order book, funding or fees, and is not on devnet. See `19`.
+The Vault's ledger is of deposits, not of the venue's books: the venue's own rules still decide who has won or lost, and a payout path that skips them can return a loser's deposit. Profit withdrawals share one unbacked budget, so wash-traded profit can delay honest ones, never anyone's own deposit. Quay has no order book, funding or fees. It has run on devnet since 3 Dec 2026, beside a plain-custody twin (`19 §12`). See `19`.
 
 ## Guardians
 
